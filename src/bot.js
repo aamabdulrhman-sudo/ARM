@@ -33,6 +33,27 @@ const whatsappState = {
     qrDataUrl: null,
 };
 
+let lastActivity = Date.now();
+let reconnectTimer = null;
+
+function touchActivity() {
+    lastActivity = Date.now();
+}
+
+function scheduleReconnect(delayMs) {
+    if (reconnectTimer) return;
+    reconnectTimer = setTimeout(async () => {
+        reconnectTimer = null;
+        if (whatsappState.connected) return;
+        console.log('🔄 إعادة الاتصال بواتساب...');
+        try {
+            await client.destroy();
+        } catch {
+        }
+        initializeWithRetry(0);
+    }, delayMs);
+}
+
 function getStatus() {
     return {
         connected: whatsappState.connected,
@@ -268,6 +289,7 @@ function start() {
     messenger.init(client);
 
     client.on('qr', (qr) => {
+        touchActivity();
         console.log('📱 امسح رمز QR من لوحة التحكم أو من الطرفية:');
         qrcodeTerminal.generate(qr, { small: true });
         whatsappState.qrDataUrl = null;
@@ -276,25 +298,39 @@ function start() {
             .catch(() => {});
     });
     client.on('authenticated', () => {
+        touchActivity();
         console.log('🔐 تم المصادقة');
         whatsappState.authenticated = true;
     });
     client.on('ready', () => {
+        touchActivity();
         console.log('✅ البوت جاهز — أرسل "مساعدة" من أي محادثة');
         whatsappState.connected = true;
         whatsappState.authenticated = true;
         whatsappState.qrDataUrl = null;
     });
     client.on('disconnected', (reason) => {
+        touchActivity();
         console.log('🔌 انقطع الاتصال:', reason);
         whatsappState.connected = false;
         whatsappState.authenticated = false;
+        scheduleReconnect(8000);
     });
     client.on('auth_failure', (m) => {
+        touchActivity();
         console.error('❌ فشلت المصادقة:', m);
         whatsappState.connected = false;
         whatsappState.authenticated = false;
+        scheduleReconnect(8000);
     });
+
+    setInterval(() => {
+        if (whatsappState.connected) return;
+        if (Date.now() - lastActivity < 150000) return;
+        console.log('⏰ العميل صامت — إحياء...');
+        touchActivity();
+        scheduleReconnect(0);
+    }, 45000);
 
     client.on('message', async (msg) => {
         try {
