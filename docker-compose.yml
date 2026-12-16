@@ -9,7 +9,7 @@ services:
       - path: .env
         required: false
     environment:
-      - PUPPETEER_ARGS=--single-process --disable-gpu
+      - PUPPETEER_ARGS=--disable-gpu --disable-dev-shm-usage
     volumes:
       - ./data:/app/data
       - ./.wwebjs_auth:/app/.wwebjs_auth

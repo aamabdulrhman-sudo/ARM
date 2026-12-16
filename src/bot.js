@@ -262,6 +262,7 @@ function start() {
     clearStaleLocks();
     client = new Client({
         authStrategy: new LocalAuth({ dataPath: config.authDir }),
+        authTimeoutMs: 120000,
         puppeteer: puppeteerOptions(),
     });
     messenger.init(client);
@@ -303,7 +304,26 @@ function start() {
         }
     });
 
-    client.initialize();
+    initializeWithRetry(0);
+}
+
+function initializeWithRetry(attempt) {
+    client.initialize().catch(async (err) => {
+        const msg = err && err.message ? err.message : String(err);
+        console.error(`فشل إقلاع واتساب (محاولة ${attempt + 1}):`, msg);
+        if (attempt >= 4) {
+            console.error('توقفت المحاولات — أعد تشغيل الحاوية: docker restart mawaid');
+            return;
+        }
+        console.log('إعادة المحاولة بعد 10 ثوانٍ...');
+        setTimeout(async () => {
+            try {
+                await client.destroy();
+            } catch {
+            }
+            initializeWithRetry(attempt + 1);
+        }, 10000);
+    });
 }
 
 module.exports = { start, getStatus };
