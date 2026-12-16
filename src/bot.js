@@ -1,5 +1,6 @@
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcodeTerminal = require('qrcode-terminal');
+const QRCode = require('qrcode');
 const fs = require('fs');
 const path = require('path');
 const db = require('./db');
@@ -25,6 +26,20 @@ const HELP_TEXT = [
 const pending = new Map();
 
 let client = null;
+
+const whatsappState = {
+    connected: false,
+    authenticated: false,
+    qrDataUrl: null,
+};
+
+function getStatus() {
+    return {
+        connected: whatsappState.connected,
+        authenticated: whatsappState.authenticated,
+        qrDataUrl: whatsappState.qrDataUrl,
+    };
+}
 
 function puppeteerArgs() {
     const base = ['--no-sandbox', '--disable-setuid-sandbox'];
@@ -252,13 +267,33 @@ function start() {
     messenger.init(client);
 
     client.on('qr', (qr) => {
-        console.log('📱 امسح رمز QR من تطبيق واتساب على جوالك:');
+        console.log('📱 امسح رمز QR من لوحة التحكم أو من الطرفية:');
         qrcodeTerminal.generate(qr, { small: true });
+        whatsappState.qrDataUrl = null;
+        QRCode.toDataURL(qr, { margin: 1, width: 320 })
+            .then((url) => { whatsappState.qrDataUrl = url; })
+            .catch(() => {});
     });
-    client.on('authenticated', () => console.log('🔐 تم المصادقة'));
-    client.on('ready', () => console.log('✅ البوت جاهز — أرسل "مساعدة" من أي محادثة'));
-    client.on('disconnected', (reason) => console.log('🔌 انقطع الاتصال:', reason));
-    client.on('auth_failure', (m) => console.error('❌ فشلت المصادقة:', m));
+    client.on('authenticated', () => {
+        console.log('🔐 تم المصادقة');
+        whatsappState.authenticated = true;
+    });
+    client.on('ready', () => {
+        console.log('✅ البوت جاهز — أرسل "مساعدة" من أي محادثة');
+        whatsappState.connected = true;
+        whatsappState.authenticated = true;
+        whatsappState.qrDataUrl = null;
+    });
+    client.on('disconnected', (reason) => {
+        console.log('🔌 انقطع الاتصال:', reason);
+        whatsappState.connected = false;
+        whatsappState.authenticated = false;
+    });
+    client.on('auth_failure', (m) => {
+        console.error('❌ فشلت المصادقة:', m);
+        whatsappState.connected = false;
+        whatsappState.authenticated = false;
+    });
 
     client.on('message', async (msg) => {
         try {
@@ -271,4 +306,4 @@ function start() {
     client.initialize();
 }
 
-module.exports = { start };
+module.exports = { start, getStatus };

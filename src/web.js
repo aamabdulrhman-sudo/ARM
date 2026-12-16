@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const express = require('express');
 const db = require('./db');
 const dates = require('./dates');
+const bot = require('./bot');
 const { config } = require('./config');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -132,6 +133,10 @@ function createServer() {
 
     app.get('/appointments', requireAuth, (req, res) => {
         res.sendFile(path.join(PUBLIC_DIR, 'appointments.html'), { dotfiles: 'allow' });
+    });
+
+    app.get('/api/whatsapp', requireAuth, (req, res) => {
+        res.json(bot.getStatus());
     });
 
     app.get('/api/contacts', requireAuth, (req, res) => {

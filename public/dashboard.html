@@ -18,6 +18,17 @@
     </div>
 
     <div class="container">
+        <div class="card" id="waCard">
+            <h2>ربط واتساب</h2>
+            <div id="waStatus" class="muted">جارٍ فحص الحالة…</div>
+            <div id="waQrWrap" style="display:none; text-align:center; margin-top:16px;">
+                <img id="waQr" alt="QR" style="width:260px; height:260px; border:1px solid var(--border); border-radius:12px; padding:8px; background:#fff;">
+                <p class="muted" style="margin-top:10px">
+                    افتح واتساب على جوالك ← الإعدادات ← الأجهزة المرتبطة ← ربط جهاز، ثم امسح هذا الرمز
+                </p>
+            </div>
+        </div>
+
         <div class="card">
             <h2>الأرقام المسجلة</h2>
             <p class="muted">اضغط على أي رقم لعرض مواعيده. الأرقام تظهر تلقائيًا عند أول رسالة من صاحبها للبوت.</p>
@@ -74,6 +85,33 @@
             })
             .then((data) => { if (data) render(data.rows, data.owner); })
             .catch(() => { document.getElementById('tableWrap').innerHTML = '<div class="empty">تعذر تحميل البيانات</div>'; });
+
+        function pollWhatsApp() {
+            fetch('/api/whatsapp')
+                .then((r) => {
+                    if (r.status === 401 || r.redirected) { location.href = '/login'; return null; }
+                    return r.json();
+                })
+                .then((s) => {
+                    if (!s) return;
+                    const statusEl = document.getElementById('waStatus');
+                    const qrWrap = document.getElementById('waQrWrap');
+                    if (s.connected) {
+                        statusEl.innerHTML = '<span class="badge active">واتساب موصول</span>';
+                        qrWrap.style.display = 'none';
+                    } else if (s.qrDataUrl) {
+                        statusEl.innerHTML = '<span class="badge cancelled">بانتظار الربط</span>';
+                        document.getElementById('waQr').src = s.qrDataUrl;
+                        qrWrap.style.display = 'block';
+                    } else {
+                        statusEl.textContent = s.authenticated ? 'جارٍ الاتصال…' : 'جارٍ التحضير — انتظر ظهور رمز الربط…';
+                        qrWrap.style.display = 'none';
+                    }
+                })
+                .catch(() => {});
+        }
+        pollWhatsApp();
+        setInterval(pollWhatsApp, 4000);
     </script>
 </body>
 </html>
