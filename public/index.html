@@ -16,6 +16,12 @@
     </div>
 
     <div class="container">
+        <div class="card" id="setupBanner" style="display:none; border-right:4px solid var(--green-bright);">
+            <h2 style="margin-bottom:6px">👋 أول مرة تشغّل النظام؟</h2>
+            <p class="muted" style="margin-bottom:14px">أنشئ حساب المشرف (اسم مستخدم وكلمة مرور) لتتمكن من الدخول ولوحة الأرقام والمواعيد.</p>
+            <a class="btn" style="width:auto; padding:12px 28px; margin-top:0" href="/setup">إنشاء حساب المشرف الآن</a>
+        </div>
+
         <div class="hero">
             <h1>📅 مawaid — لا تفوّت موعدًا بعد اليوم</h1>
             <p>بوت واتساب يسجّل مواعيدك من رسائلك أو صورك أو ملفات PDF، ويذكّرك قبل الموعد بيوم ومساء يومه — تلقائيًا.</p>
@@ -49,8 +55,8 @@
                 <li>تذكيران تلقائيان لكل موعد</li>
                 <li>إدارة مواعيدك من أي جهاز</li>
             </ul>
-            <a class="btn bright" id="subscribeBtn" href="#subscribe">اشترك عبر واتساب</a>
-            <p class="muted" style="margin-top:14px">يتولى المشرف ربط رقمك وتفعيل الخدمة خلال دقائق.</p>
+            <a class="btn bright" id="subscribeBtn" href="#subscribe" style="display:none">اشترك عبر واتساب</a>
+            <p class="muted" id="subscribeNote" style="margin-top:14px">يتولى المشرف ربط رقمك وتفعيل الخدمة خلال دقائق.</p>
         </div>
 
         <div class="footer-note">مawaid — خدمة تذكيرات المواعيد</div>
@@ -59,9 +65,16 @@
     <script>
         fetch('/api/public-info').then((r) => r.json()).then((info) => {
             document.getElementById('price').textContent = info.subscriptionPriceSar;
+            if (!info.hasOwner) {
+                document.getElementById('setupBanner').style.display = 'block';
+            }
+            const btn = document.getElementById('subscribeBtn');
             if (info.publicWhatsapp) {
-                const btn = document.getElementById('subscribeBtn');
+                btn.style.display = 'block';
                 btn.href = 'https://wa.me/' + info.publicWhatsapp.replace(/[^0-9]/g, '') + '?text=' + encodeURIComponent('أبغى الاشتراك في خدمة مawaid');
+            } else {
+                document.getElementById('subscribeNote').textContent =
+                    'لتفعيل زر الاشتراك اضبط PUBLIC_WHATSAPP برقم واتساب الخدمة في ملف .env';
             }
         }).catch(() => {});
     </script>

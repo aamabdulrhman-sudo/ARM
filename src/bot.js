@@ -1,5 +1,7 @@
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcodeTerminal = require('qrcode-terminal');
+const fs = require('fs');
+const path = require('path');
 const db = require('./db');
 const dates = require('./dates');
 const parser = require('./parser');
@@ -35,6 +37,16 @@ function puppeteerOptions() {
     const exe = (process.env.PUPPETEER_EXECUTABLE_PATH || '').trim();
     if (exe) opts.executablePath = exe;
     return opts;
+}
+
+function clearStaleLocks() {
+    const sessionDir = path.join(config.authDir, 'session');
+    for (const name of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
+        try {
+            fs.unlinkSync(path.join(sessionDir, name));
+        } catch {
+        }
+    }
 }
 
 function addAppointment(jid, title, eventAt) {
@@ -232,6 +244,7 @@ async function handleMessage(msg) {
 }
 
 function start() {
+    clearStaleLocks();
     client = new Client({
         authStrategy: new LocalAuth({ dataPath: config.authDir }),
         puppeteer: puppeteerOptions(),
