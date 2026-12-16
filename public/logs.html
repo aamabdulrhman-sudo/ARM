@@ -47,7 +47,9 @@
 
         <div class="card">
             <h1 data-i18n="logsTitle">سجل الأرقام</h1>
-            <p class="muted" style="margin:0 0 18px;" data-i18n="logsSub">يسجّل جميع عمليات إضافة الأرقام وإلغائها فقط، مع توقيت كل عملية ومصدرها.</p>
+            <p class="muted" style="margin:0 0 14px;" data-i18n="logsSub">يسجّل جميع عمليات إضافة الأرقام وإلغائها فقط، مع توقيت كل عملية ومصدرها.</p>
+
+            <div class="info-box" data-i18n="logsNoteMac"></div>
 
             <div class="toolbar">
                 <div class="filter-pills">
@@ -56,8 +58,9 @@
                     <button type="button" class="pill-btn" data-action="remove" data-i18n="logsFilterRemove">إلغاء / حذف رقم</button>
                 </div>
                 <div class="search-box">
-                    <input type="text" id="logSearch" data-i18n-placeholder="logsSearchPlaceholder" placeholder="بحث بالرقم أو الاسم…" style="padding:7px 12px; font-size:13.5px;">
+                    <input type="text" id="logSearch" data-i18n-placeholder="logsSearchPlaceholder" placeholder="بحث بالرقم أو الاسم أو IP أو البصمة…" style="padding:7px 12px; font-size:13.5px; width:240px;">
                     <button type="button" class="btn btn-sm btn-outline" id="refreshLogsBtn" data-i18n="logsRefresh">تحديث</button>
+                    <a class="btn btn-sm" id="exportLogsBtn" href="/api/admin/logs/export" data-i18n="logsExport">تصدير CSV</a>
                 </div>
             </div>
 
@@ -66,6 +69,17 @@
 
         <div class="footer-note" data-i18n="footerAdmin">مواعيد — لوحة الإدارة</div>
     </main>
+
+    <!-- نافذة التفاصيل التقنية -->
+    <div class="modal-backdrop" id="detailModal">
+        <div class="modal-card">
+            <div class="modal-head">
+                <h2 data-i18n="logsModalTitle">التفاصيل التقنية للعملية</h2>
+                <button type="button" class="btn btn-sm btn-outline" id="closeModalBtn" data-i18n="logsCloseBtn">إغلاق</button>
+            </div>
+            <div class="kv-list" id="modalBody"></div>
+        </div>
+    </div>
 
     <script>
         const I18N = window.MawaidI18n;
@@ -90,22 +104,63 @@
             return src || '—';
         }
 
-        function formatDetails(row) {
+        function openDetailModal(row) {
             const m = row.meta || {};
-            const parts = [];
-            const cur = I18N.t('sarCurrency');
-            if (row.action === 'add') {
-                if (m.finalPrice != null) parts.push(m.finalPrice + ' ' + cur);
-                if (m.promoCode) parts.push(m.promoCode);
-            } else if (row.action === 'remove') {
-                if (m.by) parts.push(m.by);
-                if (m.cancelledAppointments > 0) {
-                    parts.push(I18N.getLang() === 'en'
-                        ? (m.cancelledAppointments + ' appt(s) cancelled')
-                        : ('إلغاء ' + m.cancelledAppointments + ' موعد'));
+            const items = [
+                [I18N.t('logsColAction'), row.action === 'add' ? I18N.t('logActionAdd') : I18N.t('logActionRemove')],
+                [I18N.t('logsColPhone'), '+' + row.phone],
+                [I18N.t('logsColName'), row.name || '—'],
+                [I18N.t('logsColSource'), sourceLabel(row.source)],
+                [I18N.t('logsColTime'), fmtDateTime(row.createdAt)],
+                [I18N.t('logFieldIso'), new Date(row.createdAt).toISOString()],
+                [I18N.t('logFieldIp'), row.ip || '—'],
+                [I18N.t('logFieldXff'), m.forwardedFor || '—'],
+                [I18N.t('logFieldFp'), row.deviceFingerprint || '—'],
+                [I18N.t('logFieldDevId'), m.deviceId || '—'],
+                [I18N.t('logFieldDevice'), m.deviceSummary || '—'],
+                [I18N.t('logFieldScreen'), m.screen || '—'],
+                [I18N.t('logFieldTz'), m.timezone || '—'],
+                [I18N.t('logFieldLang'), m.language || '—'],
+                [I18N.t('logFieldTerms'), m.acceptedTerms ? (I18N.t('logYes') + (m.termsVersion ? ' (' + m.termsVersion + ')' : '')) : '—'],
+                [I18N.t('logFieldUa'), row.userAgent || '—'],
+            ];
+            const body = document.getElementById('modalBody');
+            body.innerHTML = '';
+            for (const [label, val] of items) {
+                const div = document.createElement('div');
+                div.className = 'kv-item';
+                const l = document.createElement('div');
+                l.className = 'kv-label';
+                l.textContent = label;
+                const v = document.createElement('div');
+                v.className = 'kv-val';
+                if (/^[0-9a-zA-Z.:/+, -]+$/.test(String(val))) {
+                    v.style.direction = 'ltr';
+                    v.style.textAlign = 'left';
+                    v.style.fontFamily = 'Consolas, monospace';
+                    v.style.fontSize = '12.5px';
                 }
+                v.textContent = val;
+                div.append(l, v);
+                body.appendChild(div);
             }
-            return parts.length ? parts.join(' · ') : '—';
+            document.getElementById('detailModal').classList.add('open');
+        }
+
+        function closeModal() {
+            document.getElementById('detailModal').classList.remove('open');
+        }
+
+        document.getElementById('closeModalBtn').addEventListener('click', closeModal);
+        document.getElementById('detailModal').addEventListener('click', (e) => {
+            if (e.target.id === 'detailModal') closeModal();
+        });
+
+        function updateExportHref() {
+            const q = document.getElementById('logSearch').value.trim();
+            const params = new URLSearchParams({ action: activeFilter });
+            if (q) params.set('q', q);
+            document.getElementById('exportLogsBtn').href = '/api/admin/logs/export?' + params.toString();
         }
 
         function renderLogs(data) {
@@ -130,12 +185,18 @@
                 + '<th>' + I18N.t('logsColAction') + '</th>'
                 + '<th>' + I18N.t('logsColPhone') + '</th>'
                 + '<th>' + I18N.t('logsColName') + '</th>'
+                + '<th>' + I18N.t('logsColIp') + '</th>'
+                + '<th>' + I18N.t('logsColDevice') + '</th>'
                 + '<th>' + I18N.t('logsColSource') + '</th>'
                 + '<th>' + I18N.t('logsColDetails') + '</th>'
                 + '</tr></thead>';
             const tbody = document.createElement('tbody');
             for (const r of rows) {
+                const m = r.meta || {};
                 const tr = document.createElement('tr');
+                tr.className = 'clickable';
+                tr.onclick = () => openDetailModal(r);
+
                 const tdTime = document.createElement('td');
                 tdTime.style.whiteSpace = 'nowrap';
                 tdTime.textContent = fmtDateTime(r.createdAt);
@@ -153,14 +214,33 @@
                 const tdName = document.createElement('td');
                 tdName.textContent = r.name || '—';
 
+                const tdIp = document.createElement('td');
+                tdIp.innerHTML = '<span class="mono"></span>';
+                tdIp.firstChild.textContent = r.ip || '—';
+
+                const tdDev = document.createElement('td');
+                const devLine = document.createElement('div');
+                devLine.textContent = m.deviceSummary || '—';
+                const fpLine = document.createElement('div');
+                fpLine.className = 'muted mono';
+                fpLine.style.fontSize = '11.5px';
+                fpLine.textContent = r.deviceFingerprint ? ('FP: ' + r.deviceFingerprint) : '';
+                tdDev.append(devLine, fpLine);
+
                 const tdSrc = document.createElement('td');
                 tdSrc.textContent = sourceLabel(r.source);
 
                 const tdDet = document.createElement('td');
-                tdDet.className = 'muted';
-                tdDet.textContent = formatDetails(r);
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-sm btn-outline';
+                btn.style.padding = '4px 10px';
+                btn.style.fontSize = '12px';
+                btn.textContent = I18N.t('logsViewBtn');
+                btn.onclick = (e) => { e.stopPropagation(); openDetailModal(r); };
+                tdDet.appendChild(btn);
 
-                tr.append(tdTime, tdAct, tdPhone, tdName, tdSrc, tdDet);
+                tr.append(tdTime, tdAct, tdPhone, tdName, tdIp, tdDev, tdSrc, tdDet);
                 tbody.appendChild(tr);
             }
             table.appendChild(tbody);
@@ -168,6 +248,7 @@
         }
 
         function loadLogs() {
+            updateExportHref();
             const q = document.getElementById('logSearch').value.trim();
             const params = new URLSearchParams({ action: activeFilter, limit: '250' });
             if (q) params.set('q', q);

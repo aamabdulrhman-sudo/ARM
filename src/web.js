@@ -161,8 +161,77 @@ function formatPromoOut(p) {
     };
 }
 
+function cleanIp(raw) {
+    let ip = String(raw || '').trim();
+    if (!ip) return '';
+    if (ip.includes(',')) ip = ip.split(',')[0].trim();
+    if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+    return ip.slice(0, 100);
+}
+
+function summarizeUserAgent(ua) {
+    const s = String(ua || '');
+    if (!s) return '';
+    let browser = 'Browser';
+    if (/Edg\//i.test(s)) browser = 'Edge';
+    else if (/OPR\/|Opera/i.test(s)) browser = 'Opera';
+    else if (/Chrome\//i.test(s) && !/Chromium/i.test(s)) browser = 'Chrome';
+    else if (/Safari\//i.test(s) && !/Chrome\//i.test(s)) browser = 'Safari';
+    else if (/Firefox\//i.test(s)) browser = 'Firefox';
+    else if (/curl|node/i.test(s)) browser = 'API Client';
+
+    let os = '';
+    if (/iPhone|iPad|iPod/i.test(s)) os = 'iOS';
+    else if (/Android/i.test(s)) os = 'Android';
+    else if (/Windows NT/i.test(s)) os = 'Windows';
+    else if (/Mac OS X/i.test(s)) os = 'macOS';
+    else if (/Linux/i.test(s)) os = 'Linux';
+    return os ? `${browser} / ${os}` : browser;
+}
+
+function extractClientInfo(req) {
+    const cfIp = req.headers['cf-connecting-ip'];
+    const xff = req.headers['x-forwarded-for'];
+    const xReal = req.headers['x-real-ip'];
+    const ip = cleanIp(cfIp || xff || xReal || req.ip || (req.socket && req.socket.remoteAddress) || '');
+    const userAgent = String(req.headers['user-agent'] || '').trim().slice(0, 500);
+    const acceptLanguage = String(req.headers['accept-language'] || '').trim().slice(0, 120);
+    const referer = String(req.headers.referer || '').trim().slice(0, 250);
+    const cm = (req.body && typeof req.body.clientMeta === 'object' && req.body.clientMeta) || {};
+    const deviceId = String(cm.deviceId || '').trim().slice(0, 64);
+    const timezone = String(cm.timezone || '').trim().slice(0, 64);
+    const screen = String(cm.screen || '').trim().slice(0, 40);
+    const platform = String(cm.platform || '').trim().slice(0, 64);
+    const language = String(cm.language || '').trim().slice(0, 40);
+    const cores = cm.cores != null ? String(cm.cores).slice(0, 8) : '';
+
+    const fpSource = [userAgent, screen, timezone, platform, language, cores, deviceId].join('|');
+    const deviceFingerprint = crypto.createHash('sha256').update(fpSource).digest('hex').slice(0, 16).toUpperCase();
+
+    return {
+        ip,
+        forwardedFor: String(xff || '').trim().slice(0, 200),
+        userAgent,
+        deviceSummary: summarizeUserAgent(userAgent),
+        deviceFingerprint,
+        deviceId,
+        timezone,
+        screen,
+        platform,
+        language: language || acceptLanguage,
+        cores,
+        referer,
+    };
+}
+
+function csvCell(v) {
+    const s = String(v == null ? '' : v).replace(/"/g, '""');
+    return `"${s}"`;
+}
+
 function createServer() {
     const app = express();
+    app.set('trust proxy', true);
     app.use(express.urlencoded({ extended: false }));
     app.use(express.json());
     app.use(express.static(PUBLIC_DIR));
@@ -243,6 +312,7 @@ function createServer() {
         if (promoRow) {
             db.incrementPromoUsage(promoRow.id);
         }
+        const clientInfo = extractClientInfo(req);
         db.addActivityLog({
             action: 'add',
             actor: 'customer',
@@ -250,10 +320,22 @@ function createServer() {
             jid,
             phone,
             name,
+            ip: clientInfo.ip,
+            userAgent: clientInfo.userAgent,
+            deviceFingerprint: clientInfo.deviceFingerprint,
             meta: {
                 finalPrice: pricing.finalPrice,
                 promoCode: promoRow ? promoRow.code : '',
                 acceptedTerms: true,
+                termsVersion: '2026-v1',
+                deviceSummary: clientInfo.deviceSummary,
+                deviceId: clientInfo.deviceId,
+                timezone: clientInfo.timezone,
+                screen: clientInfo.screen,
+                platform: clientInfo.platform,
+                language: clientInfo.language,
+                forwardedFor: clientInfo.forwardedFor,
+                referer: clientInfo.referer,
             },
         });
         res.json({
@@ -377,6 +459,7 @@ function createServer() {
         db.deleteContact(jid);
         const cancelledAppointments = db.cancelAllForChat(jid);
 
+        const clientInfo = extractClientInfo(req);
         db.addActivityLog({
             action: 'remove',
             actor: 'customer',
@@ -384,7 +467,19 @@ function createServer() {
             jid,
             phone,
             name: contact ? contact.name : '',
-            meta: { cancelledAppointments },
+            ip: clientInfo.ip,
+            userAgent: clientInfo.userAgent,
+            deviceFingerprint: clientInfo.deviceFingerprint,
+            meta: {
+                cancelledAppointments,
+                deviceSummary: clientInfo.deviceSummary,
+                deviceId: clientInfo.deviceId,
+                timezone: clientInfo.timezone,
+                screen: clientInfo.screen,
+                platform: clientInfo.platform,
+                language: clientInfo.language,
+                forwardedFor: clientInfo.forwardedFor,
+            },
         });
 
         messenger.send(
@@ -681,6 +776,7 @@ function createServer() {
     });
 
     app.delete('/api/contacts', requireAuth, (req, res) => {
+        const clientInfo = extractClientInfo(req);
         if (req.body && req.body.all) {
             const allContacts = db.getContacts();
             db.clearContacts();
@@ -693,7 +789,14 @@ function createServer() {
                     jid: c.jid,
                     phone: jidToDisplay(c.jid),
                     name: c.name || '',
-                    meta: { by: req.session.username, cancelledAppointments },
+                    ip: clientInfo.ip,
+                    userAgent: clientInfo.userAgent,
+                    deviceFingerprint: clientInfo.deviceFingerprint,
+                    meta: {
+                        by: req.session.username,
+                        cancelledAppointments,
+                        deviceSummary: clientInfo.deviceSummary,
+                    },
                 });
             }
             return res.json({ ok: true });
@@ -711,7 +814,14 @@ function createServer() {
                 jid,
                 phone: jidToDisplay(jid),
                 name: existing.name || '',
-                meta: { by: req.session.username, cancelledAppointments },
+                ip: clientInfo.ip,
+                userAgent: clientInfo.userAgent,
+                deviceFingerprint: clientInfo.deviceFingerprint,
+                meta: {
+                    by: req.session.username,
+                    cancelledAppointments,
+                    deviceSummary: clientInfo.deviceSummary,
+                },
             });
         }
         res.json({ ok: true });
@@ -732,6 +842,9 @@ function createServer() {
                 jid: r.jid,
                 phone: r.phone,
                 name: r.name || '',
+                ip: r.ip || '',
+                userAgent: r.user_agent || '',
+                deviceFingerprint: r.device_fingerprint || '',
                 meta,
                 createdAt: Number(r.created_at),
             };
@@ -741,6 +854,43 @@ function createServer() {
             stats: db.getActivityLogStats(),
             rows,
         });
+    });
+
+    app.get('/api/admin/logs/export', requireAuth, (req, res) => {
+        const action = String(req.query.action || 'all').trim();
+        const q = String(req.query.q || '').trim();
+        const rows = db.listActivityLogs({ action, q, limit: 500 });
+        const headers = [
+            'ID', 'Timestamp (ISO)', 'Action', 'Actor', 'Source', 'Phone', 'Name',
+            'IP Address', 'Device Fingerprint', 'Device ID', 'Device Summary',
+            'Screen', 'Timezone', 'Language', 'Accepted Terms', 'User-Agent',
+        ];
+        const lines = [headers.map(csvCell).join(',')];
+        for (const r of rows) {
+            let m = {};
+            try { m = JSON.parse(r.meta || '{}'); } catch {}
+            lines.push([
+                r.id,
+                new Date(Number(r.created_at)).toISOString(),
+                r.action,
+                r.actor,
+                r.source,
+                '+' + r.phone,
+                r.name || '',
+                r.ip || '',
+                r.device_fingerprint || '',
+                m.deviceId || '',
+                m.deviceSummary || '',
+                m.screen || '',
+                m.timezone || '',
+                m.language || '',
+                m.acceptedTerms ? 'Yes' : '',
+                r.user_agent || '',
+            ].map(csvCell).join(','));
+        }
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="mawaid-number-logs.csv"');
+        res.send('\uFEFF' + lines.join('\r\n'));
     });
 
     app.get('/api/appointments', requireAuth, (req, res) => {

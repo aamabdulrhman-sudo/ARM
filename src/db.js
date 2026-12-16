@@ -69,6 +69,17 @@ function init() {
     if (!contactCols.has('final_price')) {
         db.exec('ALTER TABLE contacts ADD COLUMN final_price REAL');
     }
+
+    const logCols = new Set(db.prepare('PRAGMA table_info(activity_logs)').all().map((c) => c.name));
+    if (!logCols.has('ip')) {
+        db.exec("ALTER TABLE activity_logs ADD COLUMN ip TEXT NOT NULL DEFAULT ''");
+    }
+    if (!logCols.has('user_agent')) {
+        db.exec("ALTER TABLE activity_logs ADD COLUMN user_agent TEXT NOT NULL DEFAULT ''");
+    }
+    if (!logCols.has('device_fingerprint')) {
+        db.exec("ALTER TABLE activity_logs ADD COLUMN device_fingerprint TEXT NOT NULL DEFAULT ''");
+    }
 }
 
 function addAppointment(chatJid, title, eventAtMs, stage, nextReminderAtMs) {
@@ -307,11 +318,11 @@ function incrementPromoUsage(id) {
     db.prepare('UPDATE promo_codes SET used_count = used_count + 1 WHERE id = ?').run(id);
 }
 
-function addActivityLog({ action, actor, source, jid, phone, name, meta }) {
+function addActivityLog({ action, actor, source, jid, phone, name, ip = '', userAgent = '', deviceFingerprint = '', meta }) {
     if (action !== 'add' && action !== 'remove') return;
     db.prepare(`
-        INSERT INTO activity_logs (action, actor, source, jid, phone, name, meta, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO activity_logs (action, actor, source, jid, phone, name, ip, user_agent, device_fingerprint, meta, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
         action,
         String(actor || 'system'),
@@ -319,6 +330,9 @@ function addActivityLog({ action, actor, source, jid, phone, name, meta }) {
         String(jid || ''),
         String(phone || ''),
         String(name || '').trim().slice(0, 120),
+        String(ip || '').trim().slice(0, 100),
+        String(userAgent || '').trim().slice(0, 500),
+        String(deviceFingerprint || '').trim().slice(0, 64),
         JSON.stringify(meta || {}),
         Date.now(),
     );
@@ -334,12 +348,12 @@ function listActivityLogs({ action = 'all', q = '', limit = 200 } = {}) {
     }
     const cleanQ = String(q || '').trim();
     if (cleanQ) {
-        where.push('(phone LIKE ? OR name LIKE ?)');
+        where.push('(phone LIKE ? OR name LIKE ? OR ip LIKE ? OR device_fingerprint LIKE ?)');
         const like = `%${cleanQ}%`;
-        params.push(like, like);
+        params.push(like, like, like, like);
     }
     const sql = `
-        SELECT id, action, actor, source, jid, phone, name, meta, created_at
+        SELECT id, action, actor, source, jid, phone, name, ip, user_agent, device_fingerprint, meta, created_at
         FROM activity_logs
         ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
         ORDER BY created_at DESC, id DESC

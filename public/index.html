@@ -226,6 +226,32 @@
         let appliedPromo = null;
         let currentPricing = null;
 
+        function getClientMeta() {
+            let deviceId = '';
+            try {
+                deviceId = localStorage.getItem('mawaid_device_id') || '';
+                if (!deviceId) {
+                    deviceId = (typeof crypto !== 'undefined' && crypto.randomUUID)
+                        ? crypto.randomUUID()
+                        : ('dev-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
+                    localStorage.setItem('mawaid_device_id', deviceId);
+                }
+            } catch {}
+            let tz = '';
+            try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch {}
+            const scr = (typeof screen !== 'undefined' && screen.width && screen.height)
+                ? (screen.width + 'x' + screen.height)
+                : '';
+            return {
+                deviceId,
+                timezone: tz,
+                screen: scr,
+                platform: (navigator && (navigator.platform || (navigator.userAgentData && navigator.userAgentData.platform))) || '',
+                language: (navigator && navigator.language) || '',
+                cores: (navigator && navigator.hardwareConcurrency) || '',
+            };
+        }
+
         function fmtMoney(n) {
             const num = Number(n || 0);
             return Number.isInteger(num) ? String(num) : num.toFixed(2);
@@ -370,6 +396,7 @@
                         phone: phoneInput.value.trim(),
                         promoCode: appliedPromo ? appliedPromo.code : '',
                         acceptedTerms: acceptTerms,
+                        clientMeta: getClientMeta(),
                     }),
                 });
                 const data = await res.json().catch(() => ({}));
@@ -506,7 +533,7 @@
                 const res = await fetch('/api/unsubscribe/confirm', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ phone: pendingUnsubPhone, code }),
+                    body: JSON.stringify({ phone: pendingUnsubPhone, code, clientMeta: getClientMeta() }),
                 });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok) throw new Error(apiErr(data, 'Verification failed'));
