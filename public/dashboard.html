@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>لوحة الأرقام — مawaid</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <div class="topbar">
+        <a class="brand" href="/">م<span>awaid</span></a>
+        <nav>
+            <span id="ownerName" class="muted" style="color:#cfe8e3"></span>
+            <form method="POST" action="/logout" style="display:inline">
+                <button type="submit">خروج</button>
+            </form>
+        </nav>
+    </div>
+
+    <div class="container">
+        <div class="card">
+            <h2>الأرقام المسجلة</h2>
+            <p class="muted">اضغط على أي رقم لعرض مواعيده. الأرقام تظهر تلقائيًا عند أول رسالة من صاحبها للبوت.</p>
+            <div id="tableWrap"></div>
+        </div>
+        <div class="footer-note">مawaid — لوحة المشرف</div>
+    </div>
+
+    <script>
+        function fmtDateTime(ms) {
+            if (!ms) return '—';
+            return new Intl.DateTimeFormat('ar-SA-u-ca-iso8601', {
+                dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Riyadh',
+            }).format(new Date(ms));
+        }
+
+        function render(rows, owner) {
+            document.getElementById('ownerName').textContent = 'مرحبًا، ' + owner;
+            const wrap = document.getElementById('tableWrap');
+            if (!rows.length) {
+                wrap.innerHTML = '<div class="empty">لا توجد أرقام بعد — أرسل أي رسالة إلى البوت وسيُسجَّل الرقم هنا.</div>';
+                return;
+            }
+            const table = document.createElement('table');
+            table.innerHTML = '<thead><tr><th>الرقم</th><th>الاسم</th><th>المواعيد النشطة</th><th>إجمالي المواعيد</th><th>أقرب موعد</th></tr></thead>';
+            const tbody = document.createElement('tbody');
+            for (const r of rows) {
+                const tr = document.createElement('tr');
+                tr.className = 'clickable';
+                tr.onclick = () => { location.href = '/appointments?jid=' + encodeURIComponent(r.jid); };
+                const tdNum = document.createElement('td');
+                tdNum.innerHTML = '<span class="num-cell"></span>';
+                tdNum.firstChild.textContent = '+' + r.display;
+                const tdName = document.createElement('td');
+                tdName.textContent = r.name || '—';
+                const tdActive = document.createElement('td');
+                tdActive.innerHTML = '<span class="badge active"></span>';
+                tdActive.firstChild.textContent = r.active;
+                const tdTotal = document.createElement('td');
+                tdTotal.textContent = r.total;
+                const tdNext = document.createElement('td');
+                tdNext.textContent = r.nextAt ? fmtDateTime(r.nextAt) : '—';
+                tr.append(tdNum, tdName, tdActive, tdTotal, tdNext);
+                tbody.appendChild(tr);
+            }
+            table.appendChild(tbody);
+            wrap.appendChild(table);
+        }
+
+        fetch('/api/contacts')
+            .then((r) => {
+                if (r.status === 401 || r.redirected) { location.href = '/login'; return null; }
+                return r.json();
+            })
+            .then((data) => { if (data) render(data.rows, data.owner); })
+            .catch(() => { document.getElementById('tableWrap').innerHTML = '<div class="empty">تعذر تحميل البيانات</div>'; });
+    </script>
+</body>
+</html>

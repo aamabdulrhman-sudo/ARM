@@ -1,0 +1,15 @@
+services:
+  mawaid:
+    build: .
+    container_name: mawaid
+    restart: unless-stopped
+    ports:
+      - "3900:3900"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - PUPPETEER_ARGS=--single-process --disable-gpu
+    volumes:
+      - ./data:/app/data
+      - ./.wwebjs_auth:/app/.wwebjs_auth

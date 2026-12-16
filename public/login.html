@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>دخول المشرف — مawaid</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <div class="card auth-card">
+        <div class="logo">📅</div>
+        <h1>مawaid</h1>
+        <div class="sub">دخول المشرف — إدارة الأرقام والمواعيد</div>
+        <form method="POST" action="/login">
+            <label for="username">اسم المستخدم</label>
+            <input type="text" id="username" name="username" required autocomplete="username">
+            <label for="password">كلمة المرور</label>
+            <input type="password" id="password" name="password" required autocomplete="current-password">
+            <div class="error-box" id="errorBox" style="display:none"></div>
+            <button class="btn" type="submit">تسجيل الدخول</button>
+        </form>
+    </div>
+    <script>
+        const params = new URLSearchParams(location.search);
+        const err = params.get('error');
+        if (err) {
+            const box = document.getElementById('errorBox');
+            box.textContent = err;
+            box.style.display = 'block';
+        }
+    </script>
+</body>
+</html>
