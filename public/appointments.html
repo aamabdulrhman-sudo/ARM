@@ -1,39 +1,60 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-title-key="titleAppointments">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>المواعيد — مawaid</title>
+    <title>المواعيد — مواعيد</title>
     <link rel="stylesheet" href="/style.css">
+    <script src="/i18n.js"></script>
 </head>
 <body>
-    <div class="topbar">
-        <a class="brand" href="/">م<span>awaid</span></a>
-        <nav>
-            <form method="POST" action="/logout" style="display:inline">
-                <button type="submit">خروج</button>
-            </form>
-        </nav>
-    </div>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" href="/dashboard">
+                <span class="brand-mark">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg>
+                </span>
+                <span data-i18n="brand">مواعيد</span>
+            </a>
+            <nav>
+                <a href="/dashboard" data-i18n="navDashboard">لوحة التحكم</a>
+                <a href="/logs" data-i18n="navLogs">السجلات</a>
+                <button type="button" class="lang-toggle">EN</button>
+                <form method="POST" action="/logout" style="display:inline">
+                    <button type="submit" data-i18n="navLogout">خروج</button>
+                </form>
+            </nav>
+        </div>
+    </header>
 
-    <div class="container">
-        <a class="back-link" href="/dashboard">→ عودة لقائمة الأرقام</a>
+    <main class="container-narrow">
+        <a class="back-link" href="/dashboard" data-i18n="backToContacts">عودة لقائمة الأرقام</a>
         <div class="card">
-            <h2 id="title">مواعيد الرقم</h2>
-            <p class="muted" id="sub"></p>
+            <h1 id="title"></h1>
+            <p class="muted" id="sub" style="margin:0 0 16px;"></p>
             <div id="list"></div>
         </div>
-        <div class="footer-note">مawaid — لوحة المشرف</div>
-    </div>
+        <div class="footer-note" data-i18n="footerAdmin">مواعيد — لوحة الإدارة</div>
+    </main>
 
     <script>
-        const STATUS_LABEL = { active: 'نشط', past: 'منقضٍ', cancelled: 'ملغى' };
+        const I18N = window.MawaidI18n;
+        let lastData = null;
+
+        function statusLabel(s) {
+            if (s === 'active') return I18N.t('statusActive');
+            if (s === 'past') return I18N.t('statusPast');
+            if (s === 'cancelled') return I18N.t('statusCancelled');
+            return s;
+        }
 
         function render(data) {
-            document.getElementById('title').textContent = 'مواعيد +' + data.display;
+            if (!data) return;
+            lastData = data;
+            document.getElementById('title').textContent = I18N.t('apptsTitle', { phone: data.display });
             document.getElementById('sub').textContent = data.rows.length
-                ? 'إجمالي ' + data.rows.length + ' موعد'
-                : 'لا مواعيد لهذا الرقم بعد';
+                ? I18N.t('apptsCount', { count: data.rows.length })
+                : I18N.t('apptsEmpty');
             const list = document.getElementById('list');
             list.innerHTML = '';
             for (const r of data.rows) {
@@ -49,11 +70,13 @@
                 info.append(t, d);
                 const badge = document.createElement('span');
                 badge.className = 'badge ' + r.status;
-                badge.textContent = STATUS_LABEL[r.status] || r.status;
+                badge.textContent = statusLabel(r.status);
                 item.append(info, badge);
                 list.appendChild(item);
             }
         }
+
+        I18N.onChange(() => { if (lastData) render(lastData); });
 
         const jid = new URLSearchParams(location.search).get('jid');
         if (!jid) {
@@ -65,7 +88,7 @@
                     return r.json();
                 })
                 .then((data) => { if (data) render(data); })
-                .catch(() => { document.getElementById('list').innerHTML = '<div class="empty">تعذر تحميل المواعيد</div>'; });
+                .catch(() => { document.getElementById('list').innerHTML = '<div class="empty">' + I18N.t('apptsLoadErr') + '</div>'; });
         }
     </script>
 </body>

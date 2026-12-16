@@ -17,5 +17,5 @@ reminders.start();
 web.start();
 
 console.log(messenger.isMetaEnabled()
-    ? '🚀 مawaid يعمل — الإرسال عبر Meta WhatsApp Cloud API الرسمي'
-    : '🚀 مawaid يعمل — الإرسال عبر جلسة واتساب ويب (أقل تكلفة)');
+    ? '🚀 مواعيد يعمل — الإرسال عبر Meta WhatsApp Cloud API الرسمي'
+    : '🚀 مواعيد يعمل — الإرسال عبر جلسة واتساب ويب (أقل تكلفة)');

@@ -4,13 +4,34 @@ const express = require('express');
 const db = require('./db');
 const dates = require('./dates');
 const bot = require('./bot');
+const messenger = require('./messenger');
 const { config } = require('./config');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const SESSION_COOKIE = 'mawaid_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OTP_COOLDOWN_MS = 60 * 1000;
+const OTP_HOUR_MS = 60 * 60 * 1000;
+const OTP_MAX_PER_HOUR = 5;
+const OTP_MAX_ATTEMPTS = 5;
 
 const sessions = new Map();
+const unsubscribeOtps = new Map();
+
+function hashOtp(code) {
+    return crypto.createHash('sha256').update(String(code)).digest();
+}
+
+function normalizeDigits(raw) {
+    const arabicDigits = {
+        '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4',
+        '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
+        '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4',
+        '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
+    };
+    return String(raw || '').replace(/[٠-٩۰-۹]/g, (d) => arabicDigits[d] || d);
+}
 
 function hashPassword(password) {
     const salt = crypto.randomBytes(16).toString('hex');
@@ -56,7 +77,12 @@ function createSession(res, username) {
 
 function requireAuth(req, res, next) {
     const session = getSession(req);
-    if (!session) return res.redirect('/login');
+    if (!session) {
+        if (req.path.startsWith('/api/')) {
+            return res.status(401).json({ error: 'غير مصرح — يرجى تسجيل الدخول' });
+        }
+        return res.redirect('/login');
+    }
     req.session = session;
     next();
 }
@@ -65,16 +91,312 @@ function jidToDisplay(jid) {
     return String(jid || '').split('@')[0];
 }
 
+function normalizePhone(raw) {
+    let s = normalizeDigits(raw).replace(/\D/g, '');
+    if (s.startsWith('00')) s = s.slice(2);
+    if (/^05\d{8}$/.test(s)) s = '966' + s.slice(1);
+    return s;
+}
+
+function roundMoney(n) {
+    return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+function computePricing(plan, promoRow = null) {
+    const basePrice = roundMoney(Math.max(0, Number(plan.basePrice) || 0));
+    let directDiscountAmount = 0;
+    const dVal = Math.max(0, Number(plan.directDiscountValue) || 0);
+    if (plan.directDiscountType === 'percent' && dVal > 0) {
+        directDiscountAmount = roundMoney(basePrice * Math.min(100, dVal) / 100);
+    } else if (plan.directDiscountType === 'fixed' && dVal > 0) {
+        directDiscountAmount = roundMoney(Math.min(basePrice, dVal));
+    }
+    const afterDirectPrice = roundMoney(Math.max(0, basePrice - directDiscountAmount));
+
+    let promoDiscountAmount = 0;
+    if (promoRow) {
+        const pVal = Math.max(0, Number(promoRow.discount_value) || 0);
+        if (promoRow.discount_type === 'percent' && pVal > 0) {
+            promoDiscountAmount = roundMoney(afterDirectPrice * Math.min(100, pVal) / 100);
+        } else if (promoRow.discount_type === 'fixed' && pVal > 0) {
+            promoDiscountAmount = roundMoney(Math.min(afterDirectPrice, pVal));
+        }
+    }
+    const finalPrice = roundMoney(Math.max(0, afterDirectPrice - promoDiscountAmount));
+    return {
+        basePrice,
+        directDiscountAmount,
+        afterDirectPrice,
+        promoDiscountAmount,
+        finalPrice,
+    };
+}
+
+function validatePromo(rawCode) {
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (!code) return { ok: false, error: 'أدخل كود الخصم', errorEn: 'Enter a promo code' };
+    const promo = db.getPromoByCode(code);
+    if (!promo) return { ok: false, error: 'كود الخصم غير صحيح', errorEn: 'Invalid promo code' };
+    if (!promo.active) return { ok: false, error: 'كود الخصم موقوف حاليًا', errorEn: 'Promo code is disabled' };
+    if (promo.expires_at && Date.now() > Number(promo.expires_at)) {
+        return { ok: false, error: 'انتهت صلاحية كود الخصم', errorEn: 'Promo code has expired' };
+    }
+    if (promo.max_uses != null && Number(promo.used_count) >= Number(promo.max_uses)) {
+        return { ok: false, error: 'تم استنفاد الحد الأقصى لاستخدام هذا الكود', errorEn: 'Promo code usage limit reached' };
+    }
+    return { ok: true, promo };
+}
+
+function formatPromoOut(p) {
+    return {
+        id: Number(p.id),
+        code: p.code,
+        discountType: p.discount_type,
+        discountValue: Number(p.discount_value),
+        maxUses: p.max_uses != null ? Number(p.max_uses) : null,
+        usedCount: Number(p.used_count || 0),
+        expiresAt: p.expires_at != null ? Number(p.expires_at) : null,
+        active: Boolean(p.active),
+        createdAt: Number(p.created_at || 0),
+    };
+}
+
 function createServer() {
     const app = express();
     app.use(express.urlencoded({ extended: false }));
+    app.use(express.json());
     app.use(express.static(PUBLIC_DIR));
 
     app.get('/api/public-info', (req, res) => {
+        const wa = bot.getStatus();
+        const connectedPhone = wa.account && wa.account.phone ? wa.account.phone : '';
+        const savedPhone = db.getSetting('connected_whatsapp_phone') || '';
+        const plan = db.getPlan();
+        const pricing = computePricing(plan, null);
         res.json({
-            subscriptionPriceSar: config.subscriptionPriceSar,
-            publicWhatsapp: config.publicWhatsapp,
+            subscriptionPriceSar: String(pricing.finalPrice),
+            plan,
+            pricing,
+            publicWhatsapp: config.publicWhatsapp || connectedPhone || savedPhone,
+            whatsappConnected: wa.connected,
             hasOwner: !!db.getOwner(),
+        });
+    });
+
+    app.post('/api/promo/validate', (req, res) => {
+        const rawCode = String((req.body && req.body.code) || '').trim();
+        const check = validatePromo(rawCode);
+        if (!check.ok) {
+            return res.status(400).json({ error: check.error, errorEn: check.errorEn });
+        }
+        const plan = db.getPlan();
+        const pricing = computePricing(plan, check.promo);
+        res.json({
+            ok: true,
+            promo: {
+                code: check.promo.code,
+                discountType: check.promo.discount_type,
+                discountValue: Number(check.promo.discount_value),
+            },
+            pricing,
+        });
+    });
+
+    app.get('/terms', (req, res) => {
+        res.sendFile(path.join(PUBLIC_DIR, 'terms.html'), { dotfiles: 'allow' });
+    });
+
+    app.post('/api/subscribe', (req, res) => {
+        const name = String((req.body && req.body.name) || '').trim().slice(0, 120);
+        const rawPhone = String((req.body && req.body.phone) || '').trim();
+        const rawPromo = String((req.body && req.body.promoCode) || '').trim();
+        const acceptedTerms = Boolean(req.body && req.body.acceptedTerms);
+        if (!acceptedTerms) {
+            return res.status(400).json({
+                error: 'يجب الموافقة على شروط وسياسة الاستخدام قبل الاشتراك',
+                errorEn: 'You must agree to the Terms & Usage Policy before subscribing',
+            });
+        }
+        if (name.length < 2) {
+            return res.status(400).json({ error: 'يرجى إدخال الاسم (حرفين على الأقل)', errorEn: 'Please enter your name (at least 2 characters)' });
+        }
+        const phone = normalizePhone(rawPhone);
+        if (!/^\d{10,15}$/.test(phone)) {
+            return res.status(400).json({ error: 'يرجى إدخال رقم جوال صحيح (مثل 05XXXXXXXX أو 9665XXXXXXXX)', errorEn: 'Please enter a valid phone number (e.g. 9665XXXXXXXX)' });
+        }
+
+        const plan = db.getPlan();
+        let promoRow = null;
+        if (rawPromo) {
+            const check = validatePromo(rawPromo);
+            if (!check.ok) {
+                return res.status(400).json({ error: check.error, errorEn: check.errorEn });
+            }
+            promoRow = check.promo;
+        }
+        const pricing = computePricing(plan, promoRow);
+        const jid = `${phone}@c.us`;
+        const { existed } = db.upsertContact(jid, name, true, {
+            promoCode: promoRow ? promoRow.code : '',
+            finalPrice: pricing.finalPrice,
+        });
+        if (promoRow) {
+            db.incrementPromoUsage(promoRow.id);
+        }
+        db.addActivityLog({
+            action: 'add',
+            actor: 'customer',
+            source: existed ? 'resubscribe' : 'subscribe',
+            jid,
+            phone,
+            name,
+            meta: {
+                finalPrice: pricing.finalPrice,
+                promoCode: promoRow ? promoRow.code : '',
+                acceptedTerms: true,
+            },
+        });
+        res.json({
+            ok: true,
+            alreadyRegistered: existed,
+            jid,
+            display: phone,
+            name,
+            promoCode: promoRow ? promoRow.code : '',
+            pricing,
+        });
+    });
+
+    app.post('/api/unsubscribe/request', async (req, res) => {
+        const rawPhone = String((req.body && req.body.phone) || '').trim();
+        const phone = normalizePhone(rawPhone);
+        if (!/^\d{10,15}$/.test(phone)) {
+            return res.status(400).json({ error: 'يرجى إدخال رقم جوال صحيح (مثل 05XXXXXXXX أو 9665XXXXXXXX)' });
+        }
+        const jid = `${phone}@c.us`;
+        const contact = db.getContact(jid);
+        if (!contact) {
+            return res.status(404).json({ error: 'هذا الرقم غير مسجل في قائمة المشتركين' });
+        }
+
+        const wa = bot.getStatus();
+        if (!wa.connected && !messenger.isMetaEnabled()) {
+            return res.status(503).json({ error: 'خدمة واتساب غير متصلة حاليًا — يرجى المحاولة بعد قليل' });
+        }
+
+        const now = Date.now();
+        const prev = unsubscribeOtps.get(jid);
+        if (prev) {
+            const sinceLast = now - prev.lastSentAt;
+            if (sinceLast < OTP_COOLDOWN_MS) {
+                const waitSec = Math.ceil((OTP_COOLDOWN_MS - sinceLast) / 1000);
+                return res.status(429).json({
+                    error: `تم إرسال رمز تحقق مؤخرًا — انتظر ${waitSec} ثانية قبل طلب رمز جديد`,
+                    retryAfterSeconds: waitSec,
+                });
+            }
+            const inSameHour = (now - prev.hourWindowStart) < OTP_HOUR_MS;
+            if (inSameHour && prev.hourCount >= OTP_MAX_PER_HOUR) {
+                return res.status(429).json({ error: 'تجاوزت الحد الأقصى لطلبات رمز التحقق خلال ساعة — حاول لاحقًا' });
+            }
+        }
+
+        const code = String(crypto.randomInt(100000, 1000000));
+        const otpMessage = [
+            '🔐 رمز التحقق لإلغاء اشتراكك في مواعيد:',
+            `*${code}*`,
+            '',
+            'الرمز صالح لمدة 5 دقائق.',
+            'إذا لم تطلب إلغاء الاشتراك، تجاهل هذه الرسالة.',
+        ].join('\n');
+
+        try {
+            await messenger.send(jid, otpMessage);
+        } catch (err) {
+            const msg = err && err.message ? err.message : 'تعذر إرسال رمز التحقق عبر واتساب';
+            return res.status(502).json({ error: `تعذر إرسال رمز التحقق عبر واتساب: ${msg}` });
+        }
+
+        const inSameHour = prev && (now - prev.hourWindowStart) < OTP_HOUR_MS;
+        unsubscribeOtps.set(jid, {
+            codeHash: hashOtp(code),
+            expiresAt: now + OTP_TTL_MS,
+            attempts: 0,
+            lastSentAt: now,
+            hourWindowStart: inSameHour ? prev.hourWindowStart : now,
+            hourCount: inSameHour ? prev.hourCount + 1 : 1,
+        });
+
+        res.json({
+            ok: true,
+            display: phone,
+            expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+            cooldownSeconds: Math.floor(OTP_COOLDOWN_MS / 1000),
+        });
+    });
+
+    app.post('/api/unsubscribe/confirm', (req, res) => {
+        const rawPhone = String((req.body && req.body.phone) || '').trim();
+        const rawCode = String((req.body && req.body.code) || '').trim();
+        const phone = normalizePhone(rawPhone);
+        const code = normalizeDigits(rawCode).replace(/\D/g, '');
+
+        if (!/^\d{10,15}$/.test(phone)) {
+            return res.status(400).json({ error: 'رقم الجوال غير صحيح' });
+        }
+        if (!/^\d{6}$/.test(code)) {
+            return res.status(400).json({ error: 'أدخل رمز التحقق المكوّن من 6 أرقام' });
+        }
+
+        const jid = `${phone}@c.us`;
+        const record = unsubscribeOtps.get(jid);
+        if (!record) {
+            return res.status(400).json({ error: 'لا يوجد رمز تحقق نشط لهذا الرقم — اطلب رمزًا جديدًا' });
+        }
+        if (Date.now() > record.expiresAt) {
+            unsubscribeOtps.delete(jid);
+            return res.status(400).json({ error: 'انتهت صلاحية رمز التحقق — اطلب رمزًا جديدًا' });
+        }
+
+        const candidate = hashOtp(code);
+        const valid = candidate.length === record.codeHash.length
+            && crypto.timingSafeEqual(candidate, record.codeHash);
+
+        if (!valid) {
+            record.attempts += 1;
+            const remaining = OTP_MAX_ATTEMPTS - record.attempts;
+            if (remaining <= 0) {
+                unsubscribeOtps.delete(jid);
+                return res.status(429).json({ error: 'تجاوزت عدد المحاولات المسموحة — اطلب رمز تحقق جديد' });
+            }
+            return res.status(400).json({ error: `رمز التحقق غير صحيح (متبقي ${remaining} محاولات)` });
+        }
+
+        unsubscribeOtps.delete(jid);
+        const contact = db.getContact(jid);
+        db.deleteContact(jid);
+        const cancelledAppointments = db.cancelAllForChat(jid);
+
+        db.addActivityLog({
+            action: 'remove',
+            actor: 'customer',
+            source: 'otp_unsubscribe',
+            jid,
+            phone,
+            name: contact ? contact.name : '',
+            meta: { cancelledAppointments },
+        });
+
+        messenger.send(
+            jid,
+            '✅ تم إلغاء اشتراكك في مواعيد وحذف رقمك من القائمة وإيقاف التذكيرات القادمة. نسعد بعودتك في أي وقت.',
+        ).catch(() => {});
+
+        res.json({
+            ok: true,
+            display: phone,
+            name: contact ? contact.name : '',
+            cancelledAppointments,
         });
     });
 
@@ -135,41 +457,290 @@ function createServer() {
         res.sendFile(path.join(PUBLIC_DIR, 'appointments.html'), { dotfiles: 'allow' });
     });
 
+    app.get('/logs', requireAuth, (req, res) => {
+        res.sendFile(path.join(PUBLIC_DIR, 'logs.html'), { dotfiles: 'allow' });
+    });
+
     app.get('/api/whatsapp', requireAuth, (req, res) => {
         res.json(bot.getStatus());
+    });
+
+    app.get('/api/whatsapp/stream', requireAuth, (req, res) => {
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+        const send = (status) => {
+            res.write(`data: ${JSON.stringify(status)}\n\n`);
+        };
+        send(bot.getStatus());
+
+        const unsubscribe = bot.subscribeStatus(send);
+        const heartbeat = setInterval(() => {
+            res.write(': ping\n\n');
+        }, 25000);
+
+        req.on('close', () => {
+            clearInterval(heartbeat);
+            unsubscribe();
+        });
+    });
+
+    app.post('/api/whatsapp/pairing-code', requireAuth, async (req, res) => {
+        try {
+            const phone = req.body && req.body.phone ? String(req.body.phone) : '';
+            const result = await bot.requestPairingCode(phone);
+            res.json({ ok: true, ...result, status: bot.getStatus() });
+        } catch (err) {
+            const code = err && err.statusCode ? err.statusCode : 500;
+            res.status(code).json({
+                error: err && err.message ? err.message : 'تعذر توليد رمز الربط',
+                status: bot.getStatus(),
+            });
+        }
+    });
+
+    app.post('/api/whatsapp/cancel-pairing', requireAuth, async (req, res) => {
+        try {
+            const status = await bot.switchToQr();
+            res.json({ ok: true, status });
+        } catch (err) {
+            const code = err && err.statusCode ? err.statusCode : 500;
+            res.status(code).json({
+                error: err && err.message ? err.message : 'تعذر العودة إلى رمز QR',
+                status: bot.getStatus(),
+            });
+        }
+    });
+
+    app.post('/api/whatsapp/restart', requireAuth, async (req, res) => {
+        try {
+            const status = await bot.restartConnection();
+            res.json({ ok: true, status });
+        } catch (err) {
+            res.status(500).json({
+                error: err && err.message ? err.message : 'تعذرت إعادة الاتصال',
+                status: bot.getStatus(),
+            });
+        }
+    });
+
+    app.post('/api/whatsapp/logout', requireAuth, async (req, res) => {
+        try {
+            const status = await bot.disconnectAndLogout();
+            res.json({ ok: true, status });
+        } catch (err) {
+            res.status(500).json({
+                error: err && err.message ? err.message : 'تعذر فصل الحساب',
+                status: bot.getStatus(),
+            });
+        }
     });
 
     app.get('/api/contacts', requireAuth, (req, res) => {
         const contacts = db.getContacts();
         const summaries = db.getAppointmentSummary();
         const byJid = new Map(summaries.map((s) => [s.chat_jid, s]));
-        const rows = [];
-        const seen = new Set();
-        for (const c of contacts) {
-            seen.add(c.jid);
+        const rows = contacts.map((c) => {
             const s = byJid.get(c.jid) || { total: 0, active: 0, next_at: null };
-            rows.push({
+            return {
                 jid: c.jid,
                 display: jidToDisplay(c.jid),
                 name: c.name || '',
+                promoCode: c.promo_code || '',
+                finalPrice: c.final_price != null ? Number(c.final_price) : null,
                 total: Number(s.total || 0),
                 active: Number(s.active || 0),
                 nextAt: s.next_at ? Number(s.next_at) : null,
-            });
-        }
-        for (const s of summaries) {
-            if (seen.has(s.chat_jid)) continue;
-            rows.push({
-                jid: s.chat_jid,
-                display: jidToDisplay(s.chat_jid),
-                name: '',
-                total: Number(s.total || 0),
-                active: Number(s.active || 0),
-                nextAt: s.next_at ? Number(s.next_at) : null,
-            });
-        }
-        rows.sort((a, b) => (b.active - a.active) || (b.total - a.total) || a.display.localeCompare(b.display));
+                updatedAt: Number(c.updated_at || 0),
+            };
+        });
+        rows.sort((a, b) => (b.updatedAt - a.updatedAt) || (b.active - a.active) || a.display.localeCompare(b.display));
         res.json({ owner: req.session.username, rows });
+    });
+
+    app.get('/api/admin/plan', requireAuth, (req, res) => {
+        const plan = db.getPlan();
+        res.json({ plan, pricing: computePricing(plan, null) });
+    });
+
+    app.put('/api/admin/plan', requireAuth, (req, res) => {
+        const body = req.body || {};
+        const current = db.getPlan();
+        const basePrice = Number(body.basePrice);
+        if (!Number.isFinite(basePrice) || basePrice < 0 || basePrice > 1000000) {
+            return res.status(400).json({ error: 'قيمة الباقة غير صحيحة', errorEn: 'Invalid base price' });
+        }
+        const directDiscountType = ['none', 'percent', 'fixed'].includes(body.directDiscountType)
+            ? body.directDiscountType
+            : 'none';
+        let directDiscountValue = Number(body.directDiscountValue || 0);
+        if (!Number.isFinite(directDiscountValue) || directDiscountValue < 0) {
+            return res.status(400).json({ error: 'قيمة الخصم المباشر غير صحيحة', errorEn: 'Invalid direct discount value' });
+        }
+        if (directDiscountType === 'percent' && directDiscountValue > 100) {
+            return res.status(400).json({ error: 'نسبة الخصم يجب ألا تتجاوز 100%', errorEn: 'Percentage discount cannot exceed 100%' });
+        }
+        if (directDiscountType === 'none') {
+            directDiscountValue = 0;
+        }
+        const parseFeatures = (val, fallback) => {
+            if (Array.isArray(val)) {
+                const clean = val.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 12);
+                return clean.length ? clean : fallback;
+            }
+            if (typeof val === 'string') {
+                const clean = val.split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 12);
+                return clean.length ? clean : fallback;
+            }
+            return fallback;
+        };
+
+        const updated = db.savePlan({
+            nameAr: String(body.nameAr || current.nameAr).trim().slice(0, 80) || current.nameAr,
+            nameEn: String(body.nameEn || current.nameEn).trim().slice(0, 80) || current.nameEn,
+            basePrice: roundMoney(basePrice),
+            periodAr: String(body.periodAr || current.periodAr).trim().slice(0, 80) || current.periodAr,
+            periodEn: String(body.periodEn || current.periodEn).trim().slice(0, 80) || current.periodEn,
+            directDiscountType,
+            directDiscountValue: roundMoney(directDiscountValue),
+            directDiscountLabelAr: String(body.directDiscountLabelAr || '').trim().slice(0, 60),
+            directDiscountLabelEn: String(body.directDiscountLabelEn || '').trim().slice(0, 60),
+            featuresAr: parseFeatures(body.featuresAr, current.featuresAr),
+            featuresEn: parseFeatures(body.featuresEn, current.featuresEn),
+        });
+        res.json({ ok: true, plan: updated, pricing: computePricing(updated, null) });
+    });
+
+    app.get('/api/admin/promos', requireAuth, (req, res) => {
+        res.json({ promos: db.listPromoCodes().map(formatPromoOut) });
+    });
+
+    app.post('/api/admin/promos', requireAuth, (req, res) => {
+        const body = req.body || {};
+        const code = String(body.code || '').trim().toUpperCase();
+        if (!/^[A-Z0-9_-]{2,32}$/.test(code)) {
+            return res.status(400).json({
+                error: 'كود الخصم يجب أن يحتوي على 2–32 حرفًا/رقمًا إنجليزيًا بدون مسافات (مثل SAVE20)',
+                errorEn: 'Code must be 2–32 letters/numbers without spaces (e.g. SAVE20)',
+            });
+        }
+        const discountType = body.discountType === 'fixed' ? 'fixed' : 'percent';
+        const discountValue = Number(body.discountValue);
+        if (!Number.isFinite(discountValue) || discountValue <= 0) {
+            return res.status(400).json({ error: 'أدخل قيمة خصم أكبر من صفر', errorEn: 'Discount value must be greater than 0' });
+        }
+        if (discountType === 'percent' && discountValue > 100) {
+            return res.status(400).json({ error: 'نسبة الخصم يجب ألا تتجاوز 100%', errorEn: 'Percentage discount cannot exceed 100%' });
+        }
+        let maxUses = null;
+        if (body.maxUses !== '' && body.maxUses !== null && body.maxUses !== undefined) {
+            const parsedMax = parseInt(body.maxUses, 10);
+            if (!Number.isFinite(parsedMax) || parsedMax < 1) {
+                return res.status(400).json({ error: 'الحد الأقصى للاستخدام يجب أن يكون رقمًا أكبر من صفر', errorEn: 'Max uses must be a positive integer' });
+            }
+            maxUses = parsedMax;
+        }
+        let expiresAt = null;
+        if (body.expiresAt) {
+            const d = new Date(String(body.expiresAt).length === 10 ? `${body.expiresAt}T23:59:59+03:00` : body.expiresAt);
+            if (isNaN(d.getTime())) {
+                return res.status(400).json({ error: 'تاريخ الانتهاء غير صحيح', errorEn: 'Invalid expiry date' });
+            }
+            expiresAt = d.getTime();
+        }
+        if (db.getPromoByCode(code)) {
+            return res.status(409).json({ error: 'كود الخصم موجود بالفعل', errorEn: 'Promo code already exists' });
+        }
+        const created = db.createPromoCode({
+            code,
+            discountType,
+            discountValue: roundMoney(discountValue),
+            maxUses,
+            expiresAt,
+        });
+        res.status(201).json({ ok: true, promo: formatPromoOut(created) });
+    });
+
+    app.patch('/api/admin/promos/:id', requireAuth, (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (!Number.isFinite(id)) return res.status(400).json({ error: 'معرّف غير صحيح' });
+        const active = Boolean(req.body && req.body.active);
+        const updated = db.togglePromoCode(id, active);
+        if (!updated) return res.status(404).json({ error: 'الكود غير موجود' });
+        res.json({ ok: true, promo: formatPromoOut(updated) });
+    });
+
+    app.delete('/api/admin/promos/:id', requireAuth, (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (!Number.isFinite(id)) return res.status(400).json({ error: 'معرّف غير صحيح' });
+        db.deletePromoCode(id);
+        res.json({ ok: true });
+    });
+
+    app.delete('/api/contacts', requireAuth, (req, res) => {
+        if (req.body && req.body.all) {
+            const allContacts = db.getContacts();
+            db.clearContacts();
+            for (const c of allContacts) {
+                const cancelledAppointments = db.cancelAllForChat(c.jid);
+                db.addActivityLog({
+                    action: 'remove',
+                    actor: 'admin',
+                    source: 'admin_clear_all',
+                    jid: c.jid,
+                    phone: jidToDisplay(c.jid),
+                    name: c.name || '',
+                    meta: { by: req.session.username, cancelledAppointments },
+                });
+            }
+            return res.json({ ok: true });
+        }
+        const jid = String((req.body && req.body.jid) || req.query.jid || '').trim();
+        if (!jid) return res.status(400).json({ error: 'jid مطلوب' });
+        const existing = db.getContact(jid);
+        db.deleteContact(jid);
+        const cancelledAppointments = db.cancelAllForChat(jid);
+        if (existing) {
+            db.addActivityLog({
+                action: 'remove',
+                actor: 'admin',
+                source: 'admin_delete',
+                jid,
+                phone: jidToDisplay(jid),
+                name: existing.name || '',
+                meta: { by: req.session.username, cancelledAppointments },
+            });
+        }
+        res.json({ ok: true });
+    });
+
+    app.get('/api/admin/logs', requireAuth, (req, res) => {
+        const action = String(req.query.action || 'all').trim();
+        const q = String(req.query.q || '').trim();
+        const limit = req.query.limit;
+        const rows = db.listActivityLogs({ action, q, limit }).map((r) => {
+            let meta = {};
+            try { meta = JSON.parse(r.meta || '{}'); } catch {}
+            return {
+                id: Number(r.id),
+                action: r.action,
+                actor: r.actor,
+                source: r.source,
+                jid: r.jid,
+                phone: r.phone,
+                name: r.name || '',
+                meta,
+                createdAt: Number(r.created_at),
+            };
+        });
+        res.json({
+            owner: req.session.username,
+            stats: db.getActivityLogStats(),
+            rows,
+        });
     });
 
     app.get('/api/appointments', requireAuth, (req, res) => {

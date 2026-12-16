@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-title-key="titleLogs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>سجل الأرقام — مواعيد</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/i18n.js"></script>
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" href="/dashboard">
+                <span class="brand-mark">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg>
+                </span>
+                <span data-i18n="brand">مواعيد</span>
+            </a>
+            <nav>
+                <a href="/dashboard" data-i18n="navDashboard">لوحة التحكم</a>
+                <a href="/logs" class="active" data-i18n="navLogs">السجلات</a>
+                <a href="/" data-i18n="navViewSite">عرض الموقع</a>
+                <span id="ownerName" class="owner-chip"></span>
+                <button type="button" class="lang-toggle">EN</button>
+                <form method="POST" action="/logout" style="display:inline">
+                    <button type="submit" data-i18n="navLogout">خروج</button>
+                </form>
+            </nav>
+        </div>
+    </header>
+
+    <main class="container">
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-label" data-i18n="logsStatTotal">إجمالي العمليات</div>
+                <div class="stat-value" id="statTotal">0</div>
+            </div>
+            <div class="stat-card added">
+                <div class="stat-label" data-i18n="logsStatAdded">عمليات الإضافة</div>
+                <div class="stat-value" id="statAdded">0</div>
+            </div>
+            <div class="stat-card removed">
+                <div class="stat-label" data-i18n="logsStatRemoved">عمليات الإلغاء والحذف</div>
+                <div class="stat-value" id="statRemoved">0</div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h1 data-i18n="logsTitle">سجل الأرقام</h1>
+            <p class="muted" style="margin:0 0 18px;" data-i18n="logsSub">يسجّل جميع عمليات إضافة الأرقام وإلغائها فقط، مع توقيت كل عملية ومصدرها.</p>
+
+            <div class="toolbar">
+                <div class="filter-pills">
+                    <button type="button" class="pill-btn active" data-action="all" data-i18n="logsFilterAll">الكل</button>
+                    <button type="button" class="pill-btn" data-action="add" data-i18n="logsFilterAdd">إضافة رقم</button>
+                    <button type="button" class="pill-btn" data-action="remove" data-i18n="logsFilterRemove">إلغاء / حذف رقم</button>
+                </div>
+                <div class="search-box">
+                    <input type="text" id="logSearch" data-i18n-placeholder="logsSearchPlaceholder" placeholder="بحث بالرقم أو الاسم…" style="padding:7px 12px; font-size:13.5px;">
+                    <button type="button" class="btn btn-sm btn-outline" id="refreshLogsBtn" data-i18n="logsRefresh">تحديث</button>
+                </div>
+            </div>
+
+            <div id="logsTableWrap" style="overflow-x:auto;"></div>
+        </div>
+
+        <div class="footer-note" data-i18n="footerAdmin">مواعيد — لوحة الإدارة</div>
+    </main>
+
+    <script>
+        const I18N = window.MawaidI18n;
+        let activeFilter = 'all';
+        let lastPayload = null;
+        let searchTimer = null;
+
+        function fmtDateTime(ms) {
+            if (!ms) return '—';
+            const locale = I18N.getLang() === 'en' ? 'en-US' : 'ar-SA-u-ca-iso8601';
+            return new Intl.DateTimeFormat(locale, {
+                dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh',
+            }).format(new Date(ms));
+        }
+
+        function sourceLabel(src) {
+            if (src === 'subscribe') return I18N.t('logSrcSubscribe');
+            if (src === 'resubscribe') return I18N.t('logSrcResubscribe');
+            if (src === 'otp_unsubscribe') return I18N.t('logSrcOtpUnsub');
+            if (src === 'admin_delete') return I18N.t('logSrcAdminDel');
+            if (src === 'admin_clear_all') return I18N.t('logSrcAdminClear');
+            return src || '—';
+        }
+
+        function formatDetails(row) {
+            const m = row.meta || {};
+            const parts = [];
+            const cur = I18N.t('sarCurrency');
+            if (row.action === 'add') {
+                if (m.finalPrice != null) parts.push(m.finalPrice + ' ' + cur);
+                if (m.promoCode) parts.push(m.promoCode);
+            } else if (row.action === 'remove') {
+                if (m.by) parts.push(m.by);
+                if (m.cancelledAppointments > 0) {
+                    parts.push(I18N.getLang() === 'en'
+                        ? (m.cancelledAppointments + ' appt(s) cancelled')
+                        : ('إلغاء ' + m.cancelledAppointments + ' موعد'));
+                }
+            }
+            return parts.length ? parts.join(' · ') : '—';
+        }
+
+        function renderLogs(data) {
+            if (!data) return;
+            lastPayload = data;
+            document.getElementById('ownerName').textContent = data.owner || '';
+            document.getElementById('statTotal').textContent = data.stats ? data.stats.total : 0;
+            document.getElementById('statAdded').textContent = data.stats ? data.stats.added : 0;
+            document.getElementById('statRemoved').textContent = data.stats ? data.stats.removed : 0;
+
+            const wrap = document.getElementById('logsTableWrap');
+            wrap.innerHTML = '';
+            const rows = data.rows || [];
+            if (!rows.length) {
+                wrap.innerHTML = '<div class="empty">' + I18N.t('logsEmpty') + '</div>';
+                return;
+            }
+
+            const table = document.createElement('table');
+            table.innerHTML = '<thead><tr>'
+                + '<th>' + I18N.t('logsColTime') + '</th>'
+                + '<th>' + I18N.t('logsColAction') + '</th>'
+                + '<th>' + I18N.t('logsColPhone') + '</th>'
+                + '<th>' + I18N.t('logsColName') + '</th>'
+                + '<th>' + I18N.t('logsColSource') + '</th>'
+                + '<th>' + I18N.t('logsColDetails') + '</th>'
+                + '</tr></thead>';
+            const tbody = document.createElement('tbody');
+            for (const r of rows) {
+                const tr = document.createElement('tr');
+                const tdTime = document.createElement('td');
+                tdTime.style.whiteSpace = 'nowrap';
+                tdTime.textContent = fmtDateTime(r.createdAt);
+
+                const tdAct = document.createElement('td');
+                const badge = document.createElement('span');
+                badge.className = 'badge ' + (r.action === 'add' ? 'active' : 'cancelled');
+                badge.textContent = r.action === 'add' ? I18N.t('logActionAdd') : I18N.t('logActionRemove');
+                tdAct.appendChild(badge);
+
+                const tdPhone = document.createElement('td');
+                tdPhone.innerHTML = '<span class="num-cell"></span>';
+                tdPhone.firstChild.textContent = '+' + r.phone;
+
+                const tdName = document.createElement('td');
+                tdName.textContent = r.name || '—';
+
+                const tdSrc = document.createElement('td');
+                tdSrc.textContent = sourceLabel(r.source);
+
+                const tdDet = document.createElement('td');
+                tdDet.className = 'muted';
+                tdDet.textContent = formatDetails(r);
+
+                tr.append(tdTime, tdAct, tdPhone, tdName, tdSrc, tdDet);
+                tbody.appendChild(tr);
+            }
+            table.appendChild(tbody);
+            wrap.appendChild(table);
+        }
+
+        function loadLogs() {
+            const q = document.getElementById('logSearch').value.trim();
+            const params = new URLSearchParams({ action: activeFilter, limit: '250' });
+            if (q) params.set('q', q);
+            fetch('/api/admin/logs?' + params.toString())
+                .then((r) => {
+                    if (r.status === 401 || r.redirected) { location.href = '/login'; return null; }
+                    return r.json();
+                })
+                .then((data) => { if (data) renderLogs(data); })
+                .catch(() => { document.getElementById('logsTableWrap').innerHTML = '<div class="empty">' + I18N.t('contactsLoadErr') + '</div>'; });
+        }
+
+        for (const btn of document.querySelectorAll('.pill-btn')) {
+            btn.addEventListener('click', () => {
+                for (const b of document.querySelectorAll('.pill-btn')) b.classList.remove('active');
+                btn.classList.add('active');
+                activeFilter = btn.getAttribute('data-action') || 'all';
+                loadLogs();
+            });
+        }
+
+        document.getElementById('logSearch').addEventListener('input', () => {
+            if (searchTimer) clearTimeout(searchTimer);
+            searchTimer = setTimeout(loadLogs, 250);
+        });
+
+        document.getElementById('refreshLogsBtn').addEventListener('click', loadLogs);
+        I18N.onChange(() => { if (lastPayload) renderLogs(lastPayload); });
+
+        loadLogs();
+    </script>
+</body>
+</html>

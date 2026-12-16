@@ -1,82 +1,531 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-title-key="titleHome">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>مawaid — تذكيرات مواعيدك عبر واتساب</title>
+    <title>مواعيد — إدارة وتذكير المواعيد عبر واتساب</title>
     <link rel="stylesheet" href="/style.css">
+    <script src="/i18n.js"></script>
 </head>
 <body>
-    <div class="topbar">
-        <a class="brand" href="/">م<span>awaid</span></a>
-        <nav>
-            <a href="#subscribe">الاشتراك</a>
-            <a href="/login">دخول المشرف</a>
-        </nav>
-    </div>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" href="/">
+                <span class="brand-mark">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg>
+                </span>
+                <span data-i18n="brand">مواعيد</span>
+            </a>
+            <nav>
+                <a href="#subscribe" data-i18n="navSubscribe">الاشتراك</a>
+                <a href="#unsubscribe" data-i18n="navUnsubscribe">إلغاء الاشتراك</a>
+                <a href="/terms" data-i18n="navTerms">الشروط والسياسة</a>
+                <a href="/login" data-i18n="navAdminLogin">دخول المشرف</a>
+                <button type="button" class="lang-toggle">EN</button>
+            </nav>
+        </div>
+    </header>
 
-    <div class="container">
-        <div class="card" id="setupBanner" style="display:none; border-right:4px solid var(--green-bright);">
-            <h2 style="margin-bottom:6px">👋 أول مرة تشغّل النظام؟</h2>
-            <p class="muted" style="margin-bottom:14px">أنشئ حساب المشرف (اسم مستخدم وكلمة مرور) لتتمكن من الدخول ولوحة الأرقام والمواعيد.</p>
-            <a class="btn" style="width:auto; padding:12px 28px; margin-top:0" href="/setup">إنشاء حساب المشرف الآن</a>
+    <main class="container">
+        <div class="card" id="setupBanner" style="display:none; border-inline-start:3px solid var(--brand);">
+            <h2 data-i18n="setupBannerTitle">إعداد النظام لأول مرة</h2>
+            <p class="muted" style="margin:0 0 14px;" data-i18n="setupBannerSub">أنشئ حساب المشرف للوصول إلى لوحة التحكم وإدارة المشتركين والباقات.</p>
+            <a class="btn btn-sm" href="/setup" data-i18n="setupBannerBtn">إنشاء حساب المشرف</a>
         </div>
 
-        <div class="hero">
-            <h1>📅 مawaid — لا تفوّت موعدًا بعد اليوم</h1>
-            <p>بوت واتساب يسجّل مواعيدك من رسائلك أو صورك أو ملفات PDF، ويذكّرك قبل الموعد بيوم ومساء يومه — تلقائيًا.</p>
-        </div>
-
-        <div class="features">
-            <div class="feature">
-                <div class="icon">💬</div>
-                <h3>تسجيل ذكي</h3>
-                <p>اكتب «مقابلة يوم 20/12» أو أرسل صورة السند — البوت يفهم ويسجل.</p>
+        <!-- Hero -->
+        <section class="hero-grid">
+            <div class="hero-copy">
+                <div class="eyebrow" data-i18n="heroEyebrow">خدمة تذكير ذكية عبر واتساب</div>
+                <h1 data-i18n="heroTitle">رتّب مواعيدك بدون تطبيقات إضافية</h1>
+                <p data-i18n="heroDesc">أرسل موعدك نصًا أو صورة أو ملف PDF عبر واتساب، وسيتولى النظام تسجيله وتذكيرك قبل الموعد بيوم وصباح يومه بالتاريخين الميلادي والهجري.</p>
+                <div class="hero-actions">
+                    <a href="#subscribe" class="btn btn-sm" style="padding:11px 22px;" data-i18n="heroCtaPrimary">ابدأ الاشتراك</a>
+                    <a href="/terms" class="btn btn-sm btn-outline" style="padding:11px 20px;" data-i18n="heroCtaSecondary">اطلع على الشروط</a>
+                </div>
+                <div class="hero-meta">
+                    <span>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                        <span data-i18n="heroMeta1">فهم ذكي للرسائل العربية</span>
+                    </span>
+                    <span>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                        <span data-i18n="heroMeta2">تذكير تلقائي مزدوج</span>
+                    </span>
+                    <span>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                        <span data-i18n="heroMeta3">إلغاء اشتراك ذاتي بأمان</span>
+                    </span>
+                </div>
             </div>
-            <div class="feature">
-                <div class="icon">⏰</div>
-                <h3>تذكير تلقائي</h3>
-                <p>تذكيران لكل موعد: يوم قبله ومساء يومه، عبر واتساب.</p>
+
+            <div class="chat-preview" aria-hidden="true">
+                <div class="chat-preview-head">
+                    <div class="chat-avatar">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                    </div>
+                    <div>
+                        <div class="chat-preview-name" data-i18n="previewHeader">مواعيد</div>
+                        <div class="chat-preview-status" data-i18n="previewOnline">متصل الآن</div>
+                    </div>
+                </div>
+                <div class="chat-preview-body">
+                    <div class="chat-bubble user" data-i18n="previewUserMsg">مقابلة مع شركة أفق يوم 20/12 الساعة 10 صباحًا</div>
+                    <div class="chat-bubble bot">
+                        <div class="bot-title" data-i18n="previewBotLine1">تم تسجيل الموعد رقم 14</div>
+                        <div data-i18n="previewBotLine2">مقابلة مع شركة أفق</div>
+                        <div data-i18n="previewBotLine3">الأحد 20 ديسمبر 2026 — 10:00</div>
+                        <div class="muted" style="font-size:12.5px" data-i18n="previewBotLine4">11 رجب 1448 هـ</div>
+                        <div class="bot-meta" data-i18n="previewBotLine5">التذكير: قبل الموعد بيوم وصباح يومه</div>
+                    </div>
+                </div>
             </div>
-            <div class="feature">
-                <div class="icon">🌙</div>
-                <h3>تقويم هجري وميلادي</h3>
-                <p>تأكيد كل موعد بالتاريخين الميلادي والهجري.</p>
+        </section>
+
+        <!-- Features -->
+        <section class="features-section">
+            <div class="section-head">
+                <h2 data-i18n="sectionHowTitle">كيف تعمل الخدمة</h2>
+                <p class="muted" style="margin:0" data-i18n="sectionHowSub">ثلاث خطوات بسيطة تجعل جدولك منظمًا طوال الشهر.</p>
+            </div>
+            <div class="features">
+                <div class="feature">
+                    <div class="feature-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    </div>
+                    <h3 data-i18n="feat1Title">إدخال طبيعي بدون أوامر</h3>
+                    <p data-i18n="feat1Desc">اكتب موعدك بأسلوبك المعتاد أو أرسل صورة بطاقة أو ملف PDF، ويتم استخراج التاريخ والوقت تلقائيًا.</p>
+                </div>
+                <div class="feature">
+                    <div class="feature-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                    </div>
+                    <h3 data-i18n="feat2Title">تذكير في الوقت المناسب</h3>
+                    <p data-i18n="feat2Desc">يصلك تذكيران لكل موعد: صباح اليوم السابق وصباح يوم الموعد حتى لا يفوتك أي التزام.</p>
+                </div>
+                <div class="feature">
+                    <div class="feature-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                    </div>
+                    <h3 data-i18n="feat3Title">تقويم هجري وميلادي</h3>
+                    <p data-i18n="feat3Desc">يعرض النظام كل موعد بالتاريخين الميلادي والهجري معًا لتأكيد واضح ودقيق.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- Subscription -->
+        <section class="card" id="subscribe">
+            <div class="plan-split">
+                <div class="plan-summary">
+                    <div class="discount-pill" id="directDiscountBadge" style="display:none"></div>
+                    <h2 id="planTitle">اشترك في الخدمة</h2>
+                    <div class="price-wrap">
+                        <div class="amount" id="price">—</div>
+                        <span class="price-old" id="priceOld" style="display:none"></span>
+                    </div>
+                    <div class="per" id="planPeriod">ريال سعودي / شهريًا لكل رقم</div>
+                    <ul class="feature-list" id="planFeatures"></ul>
+                </div>
+
+                <div>
+                    <h2 data-i18n="subFormTitle">سجّل بياناتك للاشتراك</h2>
+                    <p class="muted" style="margin:0 0 10px;" data-i18n="subNote">يُضاف اسمك ورقمك مباشرة إلى قائمة المشتركين في المنصة.</p>
+
+                    <form id="subscribeForm">
+                        <label for="subName" data-i18n="subNameLabel">الاسم الكامل</label>
+                        <input type="text" id="subName" name="name" data-i18n-placeholder="subNamePlaceholder" placeholder="اكتب اسمك الكامل" required minlength="2" maxlength="120" autocomplete="name">
+
+                        <label for="subPhone" data-i18n="subPhoneLabel">رقم الجوال (واتساب)</label>
+                        <input type="tel" id="subPhone" name="phone" data-i18n-placeholder="subPhonePlaceholder" placeholder="05XXXXXXXX أو 9665XXXXXXXX" required autocomplete="tel">
+
+                        <label for="promoInput" data-i18n="promoLabel">كود الخصم (اختياري)</label>
+                        <div class="promo-row">
+                            <input type="text" id="promoInput" data-i18n-placeholder="promoPlaceholder" placeholder="أدخل الكود مثل SAVE20" autocomplete="off">
+                            <button type="button" class="btn btn-sm btn-outline" id="applyPromoBtn" data-i18n="promoApply">تطبيق</button>
+                            <button type="button" class="btn btn-sm btn-danger" id="removePromoBtn" style="display:none" data-i18n="promoRemove">إزالة</button>
+                        </div>
+                        <div class="error-box" id="promoError" style="display:none; margin-top:8px;"></div>
+                        <div class="price-breakdown" id="priceBreakdown" style="display:none"></div>
+
+                        <label class="checkbox-row">
+                            <input type="checkbox" id="acceptTerms" required>
+                            <span>
+                                <span data-i18n="agreeTermsPrefix">أقرّ وأوافق على</span>
+                                <a href="/terms" target="_blank" rel="noopener" data-i18n="agreeTermsLink">شروط وسياسة الاستخدام</a>
+                                <span data-i18n="agreeTermsSuffix">وأتحمل كامل المسؤولية عن صحة الرقم المضاف.</span>
+                            </span>
+                        </label>
+
+                        <div class="error-box" id="subError" style="display:none"></div>
+                        <button class="btn" id="subscribeBtn" type="submit" data-i18n="subBtn">تأكيد الاشتراك</button>
+                    </form>
+
+                    <div class="success-box" id="subSuccess" style="display:none;">
+                        <strong id="subSuccessTitle"></strong>
+                        <div id="subSuccessDetail" style="margin-top:4px"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Unsubscribe -->
+        <section class="card" id="unsubscribe">
+            <div class="unsub-grid">
+                <div>
+                    <h2 data-i18n="unsubTitle">إلغاء الاشتراك</h2>
+                    <p class="muted" style="margin:6px 0 0;" data-i18n="unsubDesc">
+                        للتحقق من ملكيتك للرقم، نرسل رمز تحقق من 6 أرقام إلى واتسابك قبل حذف الرقم وإيقاف التذكيرات.
+                    </p>
+                </div>
+
+                <div>
+                    <form id="unsubRequestForm">
+                        <label for="unsubPhone" style="margin-top:0" data-i18n="unsubPhoneLabel">رقم الجوال المسجّل (واتساب)</label>
+                        <input type="tel" id="unsubPhone" name="phone" data-i18n-placeholder="subPhonePlaceholder" placeholder="05XXXXXXXX أو 9665XXXXXXXX" required autocomplete="tel">
+                        <div class="error-box" id="unsubError" style="display:none"></div>
+                        <button class="btn btn-outline" id="unsubSendBtn" type="submit" data-i18n="unsubSendBtn">إرسال رمز التحقق عبر واتساب</button>
+                    </form>
+
+                    <form id="unsubConfirmForm" style="display:none">
+                        <div class="info-box" id="unsubSentInfo"></div>
+                        <label for="unsubOtp" style="margin-top:0" data-i18n="unsubOtpLabel">رمز التحقق (6 أرقام)</label>
+                        <input type="text" id="unsubOtp" class="otp-input" inputmode="numeric" maxlength="6" placeholder="000000" required autocomplete="one-time-code">
+                        <div class="error-box" id="unsubConfirmError" style="display:none"></div>
+                        <button class="btn btn-danger-solid" id="unsubConfirmBtn" type="submit" data-i18n="unsubConfirmBtn">تأكيد إلغاء الاشتراك</button>
+                        <div class="wa-actions" style="margin-top:12px;">
+                            <button type="button" class="btn btn-sm btn-outline" id="unsubResendBtn" data-i18n="unsubResend">إعادة إرسال الرمز</button>
+                            <button type="button" class="btn btn-sm btn-outline" id="unsubChangePhoneBtn" data-i18n="unsubChangePhone">تغيير الرقم</button>
+                        </div>
+                    </form>
+
+                    <div class="success-box" id="unsubSuccess" style="display:none;">
+                        <strong data-i18n="unsubOkTitle">تم إلغاء اشتراكك بنجاح</strong>
+                        <div id="unsubSuccessDetail" style="margin-top:4px"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="site-footer">
+        <div class="footer-inner">
+            <span data-i18n="footerHome">مواعيد — إدارة وتذكير المواعيد عبر واتساب</span>
+            <div class="footer-links">
+                <a href="#subscribe" data-i18n="navSubscribe">الاشتراك</a>
+                <a href="#unsubscribe" data-i18n="navUnsubscribe">إلغاء الاشتراك</a>
+                <a href="/terms" data-i18n="navTerms">الشروط والسياسة</a>
+                <a href="/login" data-i18n="navAdminLogin">دخول المشرف</a>
             </div>
         </div>
-
-        <div class="card price-card" id="subscribe">
-            <h2>اشترك في الخدمة</h2>
-            <div class="amount" id="price">—</div>
-            <div class="per">ريال سعودي / شهريًا لكل رقم</div>
-            <ul>
-                <li>مواعيد غير محدودة عبر واتساب</li>
-                <li>تسجيل بالصورة أو PDF أو النص</li>
-                <li>تذكيران تلقائيان لكل موعد</li>
-                <li>إدارة مواعيدك من أي جهاز</li>
-            </ul>
-            <a class="btn bright" id="subscribeBtn" href="#subscribe" style="display:none">اشترك عبر واتساب</a>
-            <p class="muted" id="subscribeNote" style="margin-top:14px">يتولى المشرف ربط رقمك وتفعيل الخدمة خلال دقائق.</p>
-        </div>
-
-        <div class="footer-note">مawaid — خدمة تذكيرات المواعيد</div>
-    </div>
+    </footer>
 
     <script>
-        fetch('/api/public-info').then((r) => r.json()).then((info) => {
-            document.getElementById('price').textContent = info.subscriptionPriceSar;
-            if (!info.hasOwner) {
-                document.getElementById('setupBanner').style.display = 'block';
-            }
-            const btn = document.getElementById('subscribeBtn');
-            if (info.publicWhatsapp) {
-                btn.style.display = 'block';
-                btn.href = 'https://wa.me/' + info.publicWhatsapp.replace(/[^0-9]/g, '') + '?text=' + encodeURIComponent('أبغى الاشتراك في خدمة مawaid');
+        const I18N = window.MawaidI18n;
+        let publicPlan = null;
+        let basePricing = null;
+        let appliedPromo = null;
+        let currentPricing = null;
+
+        function fmtMoney(n) {
+            const num = Number(n || 0);
+            return Number.isInteger(num) ? String(num) : num.toFixed(2);
+        }
+
+        function apiErr(data, fallback) {
+            if (!data) return fallback;
+            return I18N.getLang() === 'en' ? (data.errorEn || data.error || fallback) : (data.error || fallback);
+        }
+
+        function renderPlan() {
+            if (!publicPlan || !basePricing) return;
+            const pricing = currentPricing || basePricing;
+            const cur = I18N.t('sarCurrency');
+
+            document.getElementById('planTitle').textContent = I18N.pick(publicPlan.nameAr, publicPlan.nameEn);
+            document.getElementById('planPeriod').textContent = I18N.pick(publicPlan.periodAr, publicPlan.periodEn);
+            document.getElementById('price').textContent = fmtMoney(pricing.finalPrice);
+
+            const oldEl = document.getElementById('priceOld');
+            if (pricing.finalPrice < pricing.basePrice) {
+                oldEl.textContent = fmtMoney(pricing.basePrice) + ' ' + cur;
+                oldEl.style.display = 'inline';
             } else {
-                document.getElementById('subscribeNote').textContent =
-                    'لتفعيل زر الاشتراك اضبط PUBLIC_WHATSAPP برقم واتساب الخدمة في ملف .env';
+                oldEl.style.display = 'none';
             }
-        }).catch(() => {});
+
+            const badge = document.getElementById('directDiscountBadge');
+            if (pricing.directDiscountAmount > 0) {
+                const customLabel = I18N.pick(publicPlan.directDiscountLabelAr, publicPlan.directDiscountLabelEn);
+                const autoLabel = publicPlan.directDiscountType === 'percent'
+                    ? (I18N.getLang() === 'en' ? (publicPlan.directDiscountValue + '% Direct Discount') : ('خصم مباشر ' + publicPlan.directDiscountValue + '%'))
+                    : (I18N.getLang() === 'en' ? (fmtMoney(publicPlan.directDiscountValue) + ' SAR Off') : ('خصم مباشر ' + fmtMoney(publicPlan.directDiscountValue) + ' ر.س'));
+                badge.textContent = customLabel || autoLabel;
+                badge.style.display = 'inline-block';
+            } else {
+                badge.style.display = 'none';
+            }
+
+            const ul = document.getElementById('planFeatures');
+            ul.innerHTML = '';
+            const feats = I18N.getLang() === 'en' ? (publicPlan.featuresEn || publicPlan.featuresAr) : (publicPlan.featuresAr || []);
+            for (const f of feats) {
+                const li = document.createElement('li');
+                li.textContent = f;
+                ul.appendChild(li);
+            }
+
+            const bd = document.getElementById('priceBreakdown');
+            if (pricing.directDiscountAmount > 0 || pricing.promoDiscountAmount > 0) {
+                const rows = [];
+                rows.push('<div class="row"><span>' + I18N.t('priceOriginal') + '</span><span>' + fmtMoney(pricing.basePrice) + ' ' + cur + '</span></div>');
+                if (pricing.directDiscountAmount > 0) {
+                    rows.push('<div class="row" style="color:var(--accent)"><span>' + I18N.t('priceDirectDiscount') + '</span><span>-' + fmtMoney(pricing.directDiscountAmount) + ' ' + cur + '</span></div>');
+                }
+                if (pricing.promoDiscountAmount > 0 && appliedPromo) {
+                    rows.push('<div class="row" style="color:var(--success)"><span>' + I18N.t('pricePromoDiscount', { code: appliedPromo.code }) + '</span><span>-' + fmtMoney(pricing.promoDiscountAmount) + ' ' + cur + '</span></div>');
+                }
+                rows.push('<div class="row total"><span>' + I18N.t('priceFinal') + '</span><span>' + fmtMoney(pricing.finalPrice) + ' ' + cur + '</span></div>');
+                bd.innerHTML = rows.join('');
+                bd.style.display = 'block';
+            } else {
+                bd.style.display = 'none';
+            }
+        }
+
+        function loadPublicInfo() {
+            fetch('/api/public-info').then((r) => r.json()).then((info) => {
+                if (!info.hasOwner) {
+                    document.getElementById('setupBanner').style.display = 'block';
+                }
+                publicPlan = info.plan;
+                basePricing = info.pricing;
+                if (!appliedPromo) currentPricing = info.pricing;
+                renderPlan();
+            }).catch(() => {});
+        }
+
+        loadPublicInfo();
+        I18N.onChange(() => { renderPlan(); });
+
+        document.getElementById('applyPromoBtn').addEventListener('click', async () => {
+            const input = document.getElementById('promoInput');
+            const errBox = document.getElementById('promoError');
+            const code = input.value.trim().toUpperCase();
+            errBox.style.display = 'none';
+            if (!code) return;
+
+            try {
+                const res = await fetch('/api/promo/validate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ code }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(apiErr(data, 'Invalid promo code'));
+                appliedPromo = data.promo;
+                currentPricing = data.pricing;
+                input.value = data.promo.code;
+                input.readOnly = true;
+                document.getElementById('applyPromoBtn').style.display = 'none';
+                document.getElementById('removePromoBtn').style.display = 'inline-flex';
+                renderPlan();
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+            }
+        });
+
+        document.getElementById('removePromoBtn').addEventListener('click', () => {
+            appliedPromo = null;
+            currentPricing = basePricing;
+            const input = document.getElementById('promoInput');
+            input.readOnly = false;
+            input.value = '';
+            document.getElementById('promoError').style.display = 'none';
+            document.getElementById('applyPromoBtn').style.display = 'inline-flex';
+            document.getElementById('removePromoBtn').style.display = 'none';
+            renderPlan();
+        });
+
+        document.getElementById('subscribeForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const nameInput = document.getElementById('subName');
+            const phoneInput = document.getElementById('subPhone');
+            const acceptTerms = document.getElementById('acceptTerms').checked;
+            const btn = document.getElementById('subscribeBtn');
+            const errBox = document.getElementById('subError');
+            const okBox = document.getElementById('subSuccess');
+
+            errBox.style.display = 'none';
+            okBox.style.display = 'none';
+            btn.disabled = true;
+            btn.textContent = I18N.t('subLoading');
+
+            try {
+                const res = await fetch('/api/subscribe', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name: nameInput.value.trim(),
+                        phone: phoneInput.value.trim(),
+                        promoCode: appliedPromo ? appliedPromo.code : '',
+                        acceptedTerms: acceptTerms,
+                    }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(apiErr(data, 'Failed to subscribe'));
+
+                document.getElementById('subSuccessTitle').textContent = data.alreadyRegistered
+                    ? I18N.t('subOkUpdated')
+                    : I18N.t('subOkNew');
+                document.getElementById('subSuccessDetail').textContent = I18N.t('subOkDetailPrice', {
+                    name: data.name,
+                    phone: data.display,
+                    price: fmtMoney(data.pricing ? data.pricing.finalPrice : 0),
+                });
+                okBox.style.display = 'block';
+                nameInput.value = '';
+                phoneInput.value = '';
+                document.getElementById('acceptTerms').checked = false;
+                if (appliedPromo) {
+                    document.getElementById('removePromoBtn').click();
+                }
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = I18N.t('subBtn');
+            }
+        });
+
+        let pendingUnsubPhone = '';
+        let resendTimer = null;
+
+        function startResendCooldown(seconds) {
+            const btn = document.getElementById('unsubResendBtn');
+            if (resendTimer) clearInterval(resendTimer);
+            let left = Math.max(0, Number(seconds) || 60);
+            const tick = () => {
+                if (left <= 0) {
+                    clearInterval(resendTimer);
+                    resendTimer = null;
+                    btn.disabled = false;
+                    btn.textContent = I18N.t('unsubResend');
+                } else {
+                    btn.disabled = true;
+                    btn.textContent = I18N.t('unsubResendIn', { sec: left });
+                    left -= 1;
+                }
+            };
+            tick();
+            resendTimer = setInterval(tick, 1000);
+        }
+
+        async function requestUnsubOtp(phone) {
+            const res = await fetch('/api/unsubscribe/request', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ phone }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                const err = new Error(apiErr(data, 'Failed to send code'));
+                if (data.retryAfterSeconds) err.retryAfterSeconds = data.retryAfterSeconds;
+                throw err;
+            }
+            return data;
+        }
+
+        document.getElementById('unsubRequestForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const phone = document.getElementById('unsubPhone').value.trim();
+            const btn = document.getElementById('unsubSendBtn');
+            const errBox = document.getElementById('unsubError');
+            const okBox = document.getElementById('unsubSuccess');
+
+            errBox.style.display = 'none';
+            okBox.style.display = 'none';
+            btn.disabled = true;
+            btn.textContent = I18N.t('unsubSending');
+
+            try {
+                const data = await requestUnsubOtp(phone);
+                pendingUnsubPhone = data.display;
+                document.getElementById('unsubRequestForm').style.display = 'none';
+                document.getElementById('unsubConfirmForm').style.display = 'block';
+                document.getElementById('unsubConfirmError').style.display = 'none';
+                document.getElementById('unsubOtp').value = '';
+                document.getElementById('unsubSentInfo').textContent = I18N.t('unsubSentMsg', { phone: data.display });
+                startResendCooldown(data.cooldownSeconds || 60);
+                document.getElementById('unsubOtp').focus();
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = I18N.t('unsubSendBtn');
+            }
+        });
+
+        document.getElementById('unsubResendBtn').addEventListener('click', async () => {
+            if (!pendingUnsubPhone) return;
+            const errBox = document.getElementById('unsubConfirmError');
+            errBox.style.display = 'none';
+            try {
+                const data = await requestUnsubOtp(pendingUnsubPhone);
+                document.getElementById('unsubSentInfo').textContent = I18N.t('unsubResentMsg', { phone: data.display });
+                startResendCooldown(data.cooldownSeconds || 60);
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+                if (err.retryAfterSeconds) startResendCooldown(err.retryAfterSeconds);
+            }
+        });
+
+        document.getElementById('unsubChangePhoneBtn').addEventListener('click', () => {
+            if (resendTimer) clearInterval(resendTimer);
+            pendingUnsubPhone = '';
+            document.getElementById('unsubConfirmForm').style.display = 'none';
+            document.getElementById('unsubRequestForm').style.display = 'block';
+            document.getElementById('unsubError').style.display = 'none';
+        });
+
+        document.getElementById('unsubConfirmForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const code = document.getElementById('unsubOtp').value.trim();
+            const btn = document.getElementById('unsubConfirmBtn');
+            const errBox = document.getElementById('unsubConfirmError');
+            const okBox = document.getElementById('unsubSuccess');
+
+            errBox.style.display = 'none';
+            btn.disabled = true;
+            btn.textContent = I18N.t('unsubConfirming');
+
+            try {
+                const res = await fetch('/api/unsubscribe/confirm', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ phone: pendingUnsubPhone, code }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(apiErr(data, 'Verification failed'));
+
+                if (resendTimer) clearInterval(resendTimer);
+                document.getElementById('unsubConfirmForm').style.display = 'none';
+                document.getElementById('unsubRequestForm').style.display = 'block';
+                document.getElementById('unsubPhone').value = '';
+                document.getElementById('unsubSuccessDetail').textContent = I18N.t('unsubOkDetail', { phone: data.display });
+                okBox.style.display = 'block';
+                pendingUnsubPhone = '';
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = I18N.t('unsubConfirmBtn');
+            }
+        });
     </script>
 </body>
 </html>

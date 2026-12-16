@@ -34,7 +34,17 @@ async function send(jid, text) {
         return;
     }
     if (!clientRef) throw new Error('messenger غير مهيأ');
-    await clientRef.sendMessage(jid, text);
+    let target = jid;
+    if (String(jid).endsWith('@c.us') && typeof clientRef.getNumberId === 'function') {
+        const resolved = await clientRef.getNumberId(String(jid)).catch(() => undefined);
+        if (resolved === null) {
+            throw new Error('هذا الرقم غير مسجل في واتساب');
+        }
+        if (resolved && resolved._serialized) {
+            target = resolved._serialized;
+        }
+    }
+    await clientRef.sendMessage(target, text);
 }
 
 module.exports = { init, send, isMetaEnabled };

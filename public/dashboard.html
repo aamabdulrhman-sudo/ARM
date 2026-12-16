@@ -1,59 +1,335 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-title-key="titleDashboard">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>لوحة الأرقام — مawaid</title>
+    <title>لوحة المشرف — مواعيد</title>
     <link rel="stylesheet" href="/style.css">
+    <script src="/i18n.js"></script>
 </head>
 <body>
-    <div class="topbar">
-        <a class="brand" href="/">م<span>awaid</span></a>
-        <nav>
-            <span id="ownerName" class="muted" style="color:#cfe8e3"></span>
-            <form method="POST" action="/logout" style="display:inline">
-                <button type="submit">خروج</button>
-            </form>
-        </nav>
-    </div>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" href="/dashboard">
+                <span class="brand-mark">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg>
+                </span>
+                <span data-i18n="brand">مواعيد</span>
+            </a>
+            <nav>
+                <a href="/dashboard" class="active" data-i18n="navDashboard">لوحة التحكم</a>
+                <a href="/logs" data-i18n="navLogs">السجلات</a>
+                <a href="/" data-i18n="navViewSite">عرض الموقع</a>
+                <span id="ownerName" class="owner-chip"></span>
+                <button type="button" class="lang-toggle">EN</button>
+                <form method="POST" action="/logout" style="display:inline">
+                    <button type="submit" data-i18n="navLogout">خروج</button>
+                </form>
+            </nav>
+        </div>
+    </header>
 
-    <div class="container">
+    <main class="container">
+        <!-- بطاقة ربط واتساب -->
         <div class="card" id="waCard">
-            <h2>ربط واتساب</h2>
-            <div id="waStatus" class="muted">جارٍ فحص الحالة…</div>
-            <div id="waQrWrap" style="display:none; text-align:center; margin-top:16px;">
-                <img id="waQr" alt="QR" style="width:260px; height:260px; border:1px solid var(--border); border-radius:12px; padding:8px; background:#fff;">
-                <p class="muted" style="margin-top:10px">
-                    افتح واتساب على جوالك ← الإعدادات ← الأجهزة المرتبطة ← ربط جهاز، ثم امسح هذا الرمز
-                </p>
+            <div class="wa-header">
+                <div>
+                    <h2 data-i18n="waTitle">ربط واتساب المنصة</h2>
+                    <div class="muted" data-i18n="waSub">لحساب المدير فقط — العملاء يراسلون هذا الرقم مباشرة ولا يربطون أرقامهم بالموقع.</div>
+                </div>
+                <div id="waBadgeWrap">
+                    <span class="badge past" id="waBadge" data-i18n="waChecking">جارٍ فحص الحالة…</span>
+                </div>
+            </div>
+
+            <div class="info-box" id="waMetaNotice" style="display:none" data-i18n="waMetaNotice">
+                الإرسال مهيأ حاليًا عبر Meta WhatsApp Cloud API الرسمي. لا يزال بإمكانك إدارة جلسة واتساب ويب أدناه عند الحاجة.
+            </div>
+
+            <div class="error-box" id="waError" style="display:none; margin-bottom:14px;">
+                <span id="waErrorText"></span>
+            </div>
+
+            <div id="waConnected" style="display:none">
+                <div class="wa-connected-box">
+                    <div class="wa-account-info">
+                        <div class="wa-account-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                        </div>
+                        <div>
+                            <div class="wa-account-name" id="waAccName"></div>
+                            <div>
+                                <span class="wa-account-phone" id="waAccPhone"></span>
+                                <button type="button" class="btn btn-sm btn-outline" id="copyPhoneBtn" style="padding:3px 10px; font-size:12px; margin-inline-start:8px; display:none;" data-i18n="waCopyPhone">نسخ الرقم</button>
+                            </div>
+                            <div class="muted" id="waAccSince"></div>
+                        </div>
+                    </div>
+                    <div class="wa-actions">
+                        <button type="button" class="btn btn-sm btn-danger" id="logoutWaBtn" data-i18n="waLogoutBtn">فصل الواتساب / تبديل الرقم</button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="waLinking" style="display:none">
+                <div class="wa-tabs" role="tablist">
+                    <button type="button" class="wa-tab active" id="tabBtnQr" role="tab" aria-selected="true" data-i18n="waTabQr">مسح رمز QR</button>
+                    <button type="button" class="wa-tab" id="tabBtnPairing" role="tab" aria-selected="false" data-i18n="waTabPair">الربط برقم الجوال (Pairing Code)</button>
+                </div>
+
+                <div id="panelQr">
+                    <div class="wa-qr-grid">
+                        <div class="wa-qr-box">
+                            <img id="waQr" alt="QR" style="display:none">
+                            <div id="waQrLoading">
+                                <div class="wa-spinner" style="margin:0 auto 12px"></div>
+                                <div class="muted" id="waQrLoadingText"></div>
+                            </div>
+                        </div>
+                        <div>
+                            <ol class="wa-steps">
+                                <li data-i18n-html="waQrStep1">افتح تطبيق <strong>واتساب</strong> على جوال المنصة.</li>
+                                <li data-i18n-html="waQrStep2">اذهب إلى <strong>الإعدادات</strong> ← <strong>الأجهزة المرتبطة</strong> ← <strong>ربط جهاز</strong>.</li>
+                                <li data-i18n-html="waQrStep3">وجّه الكاميرا نحو رمز الـ QR الظاهر بجانبك.</li>
+                            </ol>
+                            <p class="muted" id="waQrMeta" style="margin:0 0 14px"></p>
+                            <div class="wa-actions">
+                                <button type="button" class="btn btn-sm btn-outline" id="refreshQrBtn" data-i18n="waRefreshBtn">🔄 تحديث الرمز / إعادة الاتصال</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="panelPairing" style="display:none">
+                    <p class="muted" style="margin-top:0" data-i18n="waPairIntro"></p>
+                    <form class="wa-pair-form" id="pairingForm">
+                        <input type="tel" id="pairingPhoneInput" placeholder="9665XXXXXXXX" autocomplete="tel" required>
+                        <button type="submit" class="btn btn-sm" id="requestPairBtn" data-i18n="waPairBtn">توليد رمز الربط</button>
+                    </form>
+                    <div class="muted" id="pairingHint" style="margin-bottom:10px; display:none"></div>
+
+                    <div class="wa-code-display" id="pairingResultBox" style="display:none">
+                        <div class="muted"><span data-i18n="waPairTarget"></span> <strong id="pairingTargetPhone" style="direction:ltr; display:inline-block;"></strong></div>
+                        <div class="wa-code-value" id="pairingCodeText">---- ----</div>
+                <div class="wa-actions" style="justify-content:center;">
+                    <button type="button" class="btn btn-sm" id="copyCodeBtn" data-i18n="waPairCopy">نسخ الرمز</button>
+                    <button type="button" class="btn btn-sm btn-outline" id="backToQrBtn" data-i18n="waPairBack">العودة لرمز QR</button>
+                </div>
+                    </div>
+
+                    <ol class="wa-steps" style="margin-top:16px">
+                        <li data-i18n-html="waPairStep1"></li>
+                        <li data-i18n-html="waPairStep2"></li>
+                        <li data-i18n-html="waPairStep3"></li>
+                    </ol>
+                </div>
             </div>
         </div>
 
-        <div class="card">
-            <h2>الأرقام المسجلة</h2>
-            <p class="muted">اضغط على أي رقم لعرض مواعيده. الأرقام تظهر تلقائيًا عند أول رسالة من صاحبها للبوت.</p>
-            <div id="tableWrap"></div>
+        <!-- بطاقة إدارة باقة الاشتراك والخصم المباشر -->
+        <div class="card" id="planCard">
+            <h2 data-i18n="planCardTitle">باقة الاشتراك والخصم المباشر</h2>
+            <p class="muted" data-i18n="planCardSub">عدّل سعر الباقة، المميزات، أو فعّل خصمًا مباشرًا يظهر فورًا للزوار في الصفحة الرئيسية.</p>
+
+            <form id="planForm">
+                <div class="form-grid">
+                    <div>
+                        <label for="planBasePrice" data-i18n="planBasePriceLabel">قيمة الباقة الأساسية (ريال سعودي)</label>
+                        <input type="number" id="planBasePrice" min="0" step="0.01" required>
+                    </div>
+                    <div>
+                        <label for="planDiscountType" data-i18n="planDiscountTypeLabel">الخصم المباشر</label>
+                        <select id="planDiscountType">
+                            <option value="none" data-i18n="discountNone">بدون خصم مباشر</option>
+                            <option value="percent" data-i18n="discountPercent">نسبة مئوية (%)</option>
+                            <option value="fixed" data-i18n="discountFixed">مبلغ ثابت (ر.س)</option>
+                        </select>
+                    </div>
+                    <div id="directDiscountValWrap">
+                        <label for="planDiscountVal" data-i18n="planDiscountValLabel">قيمة الخصم المباشر</label>
+                        <input type="number" id="planDiscountVal" min="0" step="0.01" value="0">
+                    </div>
+                </div>
+
+                <div class="form-grid" id="directDiscountLabelRow">
+                    <div>
+                        <label for="planDiscountBadgeAr" data-i18n="planDiscountBadgeArLabel">شارة الخصم (عربي — اختياري)</label>
+                        <input type="text" id="planDiscountBadgeAr" maxlength="60" placeholder="مثال: عرض الإطلاق 20%">
+                    </div>
+                    <div>
+                        <label for="planDiscountBadgeEn" data-i18n="planDiscountBadgeEnLabel">شارة الخصم (إنجليزي — اختياري)</label>
+                        <input type="text" id="planDiscountBadgeEn" maxlength="60" dir="ltr" placeholder="e.g. Launch Offer 20% Off">
+                    </div>
+                </div>
+
+                <div class="form-grid">
+                    <div>
+                        <label for="planNameAr" data-i18n="planNameArLabel">عنوان الباقة (عربي)</label>
+                        <input type="text" id="planNameAr" maxlength="80" required>
+                    </div>
+                    <div>
+                        <label for="planNameEn" data-i18n="planNameEnLabel">عنوان الباقة (إنجليزي)</label>
+                        <input type="text" id="planNameEn" maxlength="80" dir="ltr" required>
+                    </div>
+                    <div>
+                        <label for="planPeriodAr" data-i18n="planPeriodArLabel">نص المدة (عربي)</label>
+                        <input type="text" id="planPeriodAr" maxlength="80" required>
+                    </div>
+                    <div>
+                        <label for="planPeriodEn" data-i18n="planPeriodEnLabel">نص المدة (إنجليزي)</label>
+                        <input type="text" id="planPeriodEn" maxlength="80" dir="ltr" required>
+                    </div>
+                </div>
+
+                <div class="form-grid">
+                    <div>
+                        <label for="planFeaturesAr" data-i18n="planFeaturesArLabel">مميزات الباقة بالعربي (سطر لكل ميزة)</label>
+                        <textarea id="planFeaturesAr"></textarea>
+                    </div>
+                    <div>
+                        <label for="planFeaturesEn" data-i18n="planFeaturesEnLabel">مميزات الباقة بالإنجليزي (سطر لكل ميزة)</label>
+                        <textarea id="planFeaturesEn" dir="ltr"></textarea>
+                    </div>
+                </div>
+
+                <div class="preview-strip">
+                    <strong data-i18n="planPreviewLabel">معاينة السعر للعملاء:</strong>
+                    <div id="planPreviewPrice" style="font-size:18px; font-weight:800; color:var(--green);"></div>
+                </div>
+
+                <div class="error-box" id="planError" style="display:none"></div>
+                <div class="success-box" id="planSuccess" style="display:none" data-i18n="planSavedOk">✅ تم حفظ إعدادات الباقة وتحديث الصفحة الرئيسية.</div>
+                <button type="submit" class="btn btn-sm" id="planSaveBtn" style="margin-top:16px;" data-i18n="planSaveBtn">حفظ تعديلات الباقة</button>
+            </form>
         </div>
-        <div class="footer-note">مawaid — لوحة المشرف</div>
-    </div>
+
+        <!-- بطاقة أكواد الخصم -->
+        <div class="card" id="promoCard">
+            <h2 data-i18n="promoCardTitle">أكواد الخصم</h2>
+            <p class="muted" data-i18n="promoCardSub">أنشئ أكواد خصم مخصصة بنسبة مئوية أو مبلغ ثابت وحدد عدد الاستخدامات أو تاريخ الانتهاء.</p>
+
+            <form id="promoForm">
+                <div class="form-grid">
+                    <div>
+                        <label for="newPromoCode" data-i18n="promoCodeLabel">كود الخصم (إنجليزي)</label>
+                        <input type="text" id="newPromoCode" dir="ltr" placeholder="SAVE20" maxlength="32" required style="text-transform:uppercase;">
+                    </div>
+                    <div>
+                        <label for="newPromoType" data-i18n="promoTypeLabel">نوع الخصم</label>
+                        <select id="newPromoType">
+                            <option value="percent" data-i18n="discountPercent">نسبة مئوية (%)</option>
+                            <option value="fixed" data-i18n="discountFixed">مبلغ ثابت (ر.س)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="newPromoVal" data-i18n="promoValueLabel">القيمة</label>
+                        <input type="number" id="newPromoVal" min="0.01" step="0.01" placeholder="20" required>
+                    </div>
+                    <div>
+                        <label for="newPromoMax" data-i18n="promoMaxUsesLabel">الحد الأقصى للاستخدام (اختياري)</label>
+                        <input type="number" id="newPromoMax" min="1" step="1" placeholder="∞">
+                    </div>
+                    <div>
+                        <label for="newPromoExpiry" data-i18n="promoExpiryLabel">تاريخ الانتهاء (اختياري)</label>
+                        <input type="date" id="newPromoExpiry">
+                    </div>
+                </div>
+                <div class="error-box" id="promoFormError" style="display:none"></div>
+                <button type="submit" class="btn btn-sm" id="promoCreateBtn" style="margin-top:14px;" data-i18n="promoCreateBtn">إضافة كود الخصم</button>
+            </form>
+
+            <div id="promoTableWrap" style="margin-top:20px; overflow-x:auto;"></div>
+        </div>
+
+        <!-- بطاقة الأرقام المسجلة -->
+        <div class="card">
+            <h2 data-i18n="contactsTitle">الأرقام المسجلة</h2>
+            <p class="muted" data-i18n="contactsSub">اضغط على أي رقم لعرض مواعيده. تُضاف الأسماء هنا فقط عند الاشتراك من الموقع.</p>
+            <div id="tableWrap" style="overflow-x:auto;"></div>
+        </div>
+        <div class="footer-note" data-i18n="footerAdmin">مواعيد — لوحة الإدارة</div>
+    </main>
 
     <script>
+        const I18N = window.MawaidI18n;
+        let activeTab = 'qr';
+        let lastStatus = null;
+        let lastContacts = null;
+        let lastOwner = '';
+        let lastPromos = [];
+        let actionError = null;
+        let sse = null;
+        let pollTimer = null;
+
+        function fmtMoney(n) {
+            const num = Number(n || 0);
+            return Number.isInteger(num) ? String(num) : num.toFixed(2);
+        }
+
+        function apiErr(data, fallback) {
+            if (!data) return fallback;
+            return I18N.getLang() === 'en' ? (data.errorEn || data.error || fallback) : (data.error || fallback);
+        }
+
         function fmtDateTime(ms) {
             if (!ms) return '—';
-            return new Intl.DateTimeFormat('ar-SA-u-ca-iso8601', {
+            const locale = I18N.getLang() === 'en' ? 'en-US' : 'ar-SA-u-ca-iso8601';
+            return new Intl.DateTimeFormat(locale, {
                 dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Riyadh',
             }).format(new Date(ms));
         }
 
-        function render(rows, owner) {
-            document.getElementById('ownerName').textContent = 'مرحبًا، ' + owner;
+        function fmtDateOnly(ms) {
+            if (!ms) return I18N.t('promoNoExpiry');
+            const locale = I18N.getLang() === 'en' ? 'en-US' : 'ar-SA-u-ca-iso8601';
+            return new Intl.DateTimeFormat(locale, {
+                dateStyle: 'short', timeZone: 'Asia/Riyadh',
+            }).format(new Date(ms));
+        }
+
+        function fmtTime(ms) {
+            if (!ms) return '';
+            const locale = I18N.getLang() === 'en' ? 'en-US' : 'ar-SA';
+            return new Intl.DateTimeFormat(locale, {
+                timeStyle: 'medium', timeZone: 'Asia/Riyadh',
+            }).format(new Date(ms));
+        }
+
+        function setTab(tab) {
+            activeTab = tab;
+            const isQr = tab === 'qr';
+            document.getElementById('tabBtnQr').classList.toggle('active', isQr);
+            document.getElementById('tabBtnQr').setAttribute('aria-selected', String(isQr));
+            document.getElementById('tabBtnPairing').classList.toggle('active', !isQr);
+            document.getElementById('tabBtnPairing').setAttribute('aria-selected', String(!isQr));
+            document.getElementById('panelQr').style.display = isQr ? 'block' : 'none';
+            document.getElementById('panelPairing').style.display = isQr ? 'none' : 'block';
+        }
+
+        function showError(msg) {
+            const box = document.getElementById('waError');
+            const txt = document.getElementById('waErrorText');
+            if (msg) {
+                txt.textContent = msg;
+                box.style.display = 'block';
+            } else {
+                box.style.display = 'none';
+            }
+        }
+
+        function renderContacts(rows, owner) {
+            lastContacts = rows;
+            lastOwner = owner || lastOwner;
+            document.getElementById('ownerName').textContent = I18N.t('welcomeOwner', { owner: lastOwner });
             const wrap = document.getElementById('tableWrap');
-            if (!rows.length) {
-                wrap.innerHTML = '<div class="empty">لا توجد أرقام بعد — أرسل أي رسالة إلى البوت وسيُسجَّل الرقم هنا.</div>';
+            wrap.innerHTML = '';
+            if (!rows || !rows.length) {
+                wrap.innerHTML = '<div class="empty">' + I18N.t('contactsEmpty') + '</div>';
                 return;
             }
+            const cur = I18N.t('sarCurrency');
             const table = document.createElement('table');
-            table.innerHTML = '<thead><tr><th>الرقم</th><th>الاسم</th><th>المواعيد النشطة</th><th>إجمالي المواعيد</th><th>أقرب موعد</th></tr></thead>';
+            table.innerHTML = '<thead><tr><th>' + I18N.t('colPhone') + '</th><th>' + I18N.t('colName') + '</th><th>' + I18N.t('colSubPrice') + '</th><th>' + I18N.t('colActiveAppts') + '</th><th>' + I18N.t('colTotalAppts') + '</th><th>' + I18N.t('colNextAppt') + '</th><th>' + I18N.t('colAction') + '</th></tr></thead>';
             const tbody = document.createElement('tbody');
             for (const r of rows) {
                 const tr = document.createElement('tr');
@@ -64,6 +340,19 @@
                 tdNum.firstChild.textContent = '+' + r.display;
                 const tdName = document.createElement('td');
                 tdName.textContent = r.name || '—';
+                const tdSub = document.createElement('td');
+                if (r.finalPrice != null) {
+                    tdSub.textContent = fmtMoney(r.finalPrice) + ' ' + cur;
+                    if (r.promoCode) {
+                        const codeBadge = document.createElement('span');
+                        codeBadge.className = 'badge info';
+                        codeBadge.style.marginInlineStart = '6px';
+                        codeBadge.textContent = r.promoCode;
+                        tdSub.appendChild(codeBadge);
+                    }
+                } else {
+                    tdSub.textContent = '—';
+                }
                 const tdActive = document.createElement('td');
                 tdActive.innerHTML = '<span class="badge active"></span>';
                 tdActive.firstChild.textContent = r.active;
@@ -71,47 +360,546 @@
                 tdTotal.textContent = r.total;
                 const tdNext = document.createElement('td');
                 tdNext.textContent = r.nextAt ? fmtDateTime(r.nextAt) : '—';
-                tr.append(tdNum, tdName, tdActive, tdTotal, tdNext);
+                const tdAct = document.createElement('td');
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'btn btn-sm btn-danger';
+                delBtn.style.padding = '4px 10px';
+                delBtn.style.fontSize = '12px';
+                delBtn.textContent = I18N.t('deleteBtn');
+                delBtn.onclick = async (e) => {
+                    e.stopPropagation();
+                    const target = r.name || ('+' + r.display);
+                    if (!confirm(I18N.t('deleteContactConfirm', { target }))) return;
+                    try {
+                        const res = await fetch('/api/contacts', {
+                            method: 'DELETE',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ jid: r.jid }),
+                        });
+                        if (res.status === 401) { location.href = '/login'; return; }
+                        if (res.ok) loadContacts();
+                    } catch {}
+                };
+                tdAct.appendChild(delBtn);
+                tr.append(tdNum, tdName, tdSub, tdActive, tdTotal, tdNext, tdAct);
                 tbody.appendChild(tr);
             }
             table.appendChild(tbody);
             wrap.appendChild(table);
         }
 
-        fetch('/api/contacts')
-            .then((r) => {
-                if (r.status === 401 || r.redirected) { location.href = '/login'; return null; }
-                return r.json();
-            })
-            .then((data) => { if (data) render(data.rows, data.owner); })
-            .catch(() => { document.getElementById('tableWrap').innerHTML = '<div class="empty">تعذر تحميل البيانات</div>'; });
+        function loadContacts() {
+            fetch('/api/contacts')
+                .then((r) => {
+                    if (r.status === 401 || r.redirected) { location.href = '/login'; return null; }
+                    return r.json();
+                })
+                .then((data) => { if (data) renderContacts(data.rows, data.owner); })
+                .catch(() => { document.getElementById('tableWrap').innerHTML = '<div class="empty">' + I18N.t('contactsLoadErr') + '</div>'; });
+        }
 
-        function pollWhatsApp() {
+        /* ===== إدارة الباقة والخصم المباشر ===== */
+        function updatePlanPreview() {
+            const base = Math.max(0, Number(document.getElementById('planBasePrice').value) || 0);
+            const type = document.getElementById('planDiscountType').value;
+            const val = Math.max(0, Number(document.getElementById('planDiscountVal').value) || 0);
+            const showDiscountFields = type !== 'none';
+            document.getElementById('directDiscountValWrap').style.display = showDiscountFields ? 'block' : 'none';
+            document.getElementById('directDiscountLabelRow').style.display = showDiscountFields ? 'grid' : 'none';
+
+            let disc = 0;
+            if (type === 'percent') disc = Math.round(base * Math.min(100, val)) / 100;
+            else if (type === 'fixed') disc = Math.min(base, val);
+            const finalP = Math.max(0, Math.round((base - disc) * 100) / 100);
+            const cur = I18N.t('sarCurrency');
+            const el = document.getElementById('planPreviewPrice');
+            if (disc > 0) {
+                el.innerHTML = '<span style="text-decoration:line-through; color:var(--muted); font-size:14px; margin-inline-end:8px;">'
+                    + fmtMoney(base) + ' ' + cur + '</span>' + fmtMoney(finalP) + ' ' + cur;
+            } else {
+                el.textContent = fmtMoney(base) + ' ' + cur;
+            }
+        }
+
+        function loadPlan() {
+            fetch('/api/admin/plan')
+                .then((r) => {
+                    if (r.status === 401) { location.href = '/login'; return null; }
+                    return r.json();
+                })
+                .then((data) => {
+                    if (!data || !data.plan) return;
+                    const p = data.plan;
+                    document.getElementById('planBasePrice').value = p.basePrice;
+                    document.getElementById('planDiscountType').value = p.directDiscountType || 'none';
+                    document.getElementById('planDiscountVal').value = p.directDiscountValue || 0;
+                    document.getElementById('planDiscountBadgeAr').value = p.directDiscountLabelAr || '';
+                    document.getElementById('planDiscountBadgeEn').value = p.directDiscountLabelEn || '';
+                    document.getElementById('planNameAr').value = p.nameAr || '';
+                    document.getElementById('planNameEn').value = p.nameEn || '';
+                    document.getElementById('planPeriodAr').value = p.periodAr || '';
+                    document.getElementById('planPeriodEn').value = p.periodEn || '';
+                    document.getElementById('planFeaturesAr').value = (p.featuresAr || []).join('\n');
+                    document.getElementById('planFeaturesEn').value = (p.featuresEn || []).join('\n');
+                    updatePlanPreview();
+                })
+                .catch(() => {});
+        }
+
+        ['planBasePrice', 'planDiscountType', 'planDiscountVal'].forEach((id) => {
+            document.getElementById(id).addEventListener('input', updatePlanPreview);
+            document.getElementById(id).addEventListener('change', updatePlanPreview);
+        });
+
+        document.getElementById('planForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById('planSaveBtn');
+            const errBox = document.getElementById('planError');
+            const okBox = document.getElementById('planSuccess');
+            errBox.style.display = 'none';
+            okBox.style.display = 'none';
+            btn.disabled = true;
+            btn.textContent = I18N.t('planSaving');
+
+            try {
+                const res = await fetch('/api/admin/plan', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        basePrice: Number(document.getElementById('planBasePrice').value),
+                        directDiscountType: document.getElementById('planDiscountType').value,
+                        directDiscountValue: Number(document.getElementById('planDiscountVal').value || 0),
+                        directDiscountLabelAr: document.getElementById('planDiscountBadgeAr').value.trim(),
+                        directDiscountLabelEn: document.getElementById('planDiscountBadgeEn').value.trim(),
+                        nameAr: document.getElementById('planNameAr').value.trim(),
+                        nameEn: document.getElementById('planNameEn').value.trim(),
+                        periodAr: document.getElementById('planPeriodAr').value.trim(),
+                        periodEn: document.getElementById('planPeriodEn').value.trim(),
+                        featuresAr: document.getElementById('planFeaturesAr').value,
+                        featuresEn: document.getElementById('planFeaturesEn').value,
+                    }),
+                });
+                if (res.status === 401) { location.href = '/login'; return; }
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(apiErr(data, 'Failed to save plan'));
+                okBox.style.display = 'block';
+                updatePlanPreview();
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = I18N.t('planSaveBtn');
+            }
+        });
+
+        /* ===== إدارة أكواد الخصم ===== */
+        function renderPromos(promos) {
+            lastPromos = promos || [];
+            const wrap = document.getElementById('promoTableWrap');
+            wrap.innerHTML = '';
+            if (!lastPromos.length) {
+                wrap.innerHTML = '<div class="empty">' + I18N.t('promoEmpty') + '</div>';
+                return;
+            }
+            const cur = I18N.t('sarCurrency');
+            const table = document.createElement('table');
+            table.innerHTML = '<thead><tr><th>' + I18N.t('colCode') + '</th><th>' + I18N.t('colDiscount') + '</th><th>' + I18N.t('colUsage') + '</th><th>' + I18N.t('colExpiry') + '</th><th>' + I18N.t('colStatus') + '</th><th>' + I18N.t('colAction') + '</th></tr></thead>';
+            const tbody = document.createElement('tbody');
+            for (const p of lastPromos) {
+                const tr = document.createElement('tr');
+                const tdCode = document.createElement('td');
+                tdCode.innerHTML = '<strong style="direction:ltr; display:inline-block; font-family:Consolas,monospace;"></strong>';
+                tdCode.firstChild.textContent = p.code;
+
+                const tdDisc = document.createElement('td');
+                tdDisc.textContent = p.discountType === 'percent'
+                    ? (fmtMoney(p.discountValue) + '%')
+                    : (fmtMoney(p.discountValue) + ' ' + cur);
+
+                const tdUse = document.createElement('td');
+                tdUse.textContent = p.maxUses != null ? (p.usedCount + ' / ' + p.maxUses) : (p.usedCount + ' / ' + I18N.t('promoUnlimited'));
+
+                const tdExp = document.createElement('td');
+                tdExp.textContent = fmtDateOnly(p.expiresAt);
+
+                const tdSt = document.createElement('td');
+                const stBadge = document.createElement('span');
+                stBadge.className = 'badge ' + (p.active ? 'active' : 'past');
+                stBadge.textContent = p.active ? I18N.t('promoActive') : I18N.t('promoDisabled');
+                tdSt.appendChild(stBadge);
+
+                const tdAct = document.createElement('td');
+                tdAct.style.whiteSpace = 'nowrap';
+                const togBtn = document.createElement('button');
+                togBtn.type = 'button';
+                togBtn.className = 'btn btn-sm btn-outline';
+                togBtn.style.padding = '4px 10px';
+                togBtn.style.fontSize = '12px';
+                togBtn.style.marginInlineEnd = '6px';
+                togBtn.textContent = p.active ? I18N.t('promoToggleOff') : I18N.t('promoToggleOn');
+                togBtn.onclick = async () => {
+                    const res = await fetch('/api/admin/promos/' + p.id, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ active: !p.active }),
+                    });
+                    if (res.status === 401) { location.href = '/login'; return; }
+                    if (res.ok) loadPromos();
+                };
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'btn btn-sm btn-danger';
+                delBtn.style.padding = '4px 10px';
+                delBtn.style.fontSize = '12px';
+                delBtn.textContent = I18N.t('deleteBtn');
+                delBtn.onclick = async () => {
+                    if (!confirm(I18N.t('promoDeleteConfirm', { code: p.code }))) return;
+                    const res = await fetch('/api/admin/promos/' + p.id, { method: 'DELETE' });
+                    if (res.status === 401) { location.href = '/login'; return; }
+                    if (res.ok) loadPromos();
+                };
+
+                tdAct.append(togBtn, delBtn);
+                tr.append(tdCode, tdDisc, tdUse, tdExp, tdSt, tdAct);
+                tbody.appendChild(tr);
+            }
+            table.appendChild(tbody);
+            wrap.appendChild(table);
+        }
+
+        function loadPromos() {
+            fetch('/api/admin/promos')
+                .then((r) => {
+                    if (r.status === 401) { location.href = '/login'; return null; }
+                    return r.json();
+                })
+                .then((data) => { if (data) renderPromos(data.promos); })
+                .catch(() => {});
+        }
+
+        document.getElementById('promoForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById('promoCreateBtn');
+            const errBox = document.getElementById('promoFormError');
+            errBox.style.display = 'none';
+            btn.disabled = true;
+            btn.textContent = I18N.t('promoCreating');
+            try {
+                const res = await fetch('/api/admin/promos', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        code: document.getElementById('newPromoCode').value.trim(),
+                        discountType: document.getElementById('newPromoType').value,
+                        discountValue: Number(document.getElementById('newPromoVal').value),
+                        maxUses: document.getElementById('newPromoMax').value.trim(),
+                        expiresAt: document.getElementById('newPromoExpiry').value.trim(),
+                    }),
+                });
+                if (res.status === 401) { location.href = '/login'; return; }
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(apiErr(data, 'Failed to add promo'));
+                document.getElementById('newPromoCode').value = '';
+                document.getElementById('newPromoVal').value = '';
+                document.getElementById('newPromoMax').value = '';
+                document.getElementById('newPromoExpiry').value = '';
+                loadPromos();
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = I18N.t('promoCreateBtn');
+            }
+        });
+
+        /* ===== ربط واتساب ===== */
+        function renderWhatsApp(s) {
+            if (!s) return;
+            lastStatus = s;
+
+            const badge = document.getElementById('waBadge');
+            const connectedBox = document.getElementById('waConnected');
+            const linkingBox = document.getElementById('waLinking');
+            const metaNotice = document.getElementById('waMetaNotice');
+            metaNotice.style.display = s.metaEnabled ? 'block' : 'none';
+
+            if (s.connected) {
+                actionError = null;
+                badge.className = 'badge active';
+                badge.textContent = I18N.t('waConnected');
+                connectedBox.style.display = 'block';
+                linkingBox.style.display = 'none';
+
+                const acc = s.account || {};
+                document.getElementById('waAccName').textContent = acc.name || I18N.t('waDefaultName');
+                const phoneEl = document.getElementById('waAccPhone');
+                const copyPhoneBtn = document.getElementById('copyPhoneBtn');
+                if (acc.phone) {
+                    phoneEl.textContent = '+' + acc.phone;
+                    copyPhoneBtn.style.display = 'inline-block';
+                } else {
+                    phoneEl.textContent = '';
+                    copyPhoneBtn.style.display = 'none';
+                }
+                document.getElementById('waAccSince').textContent = acc.connectedAt
+                    ? I18N.t('waConnectedSince', { time: fmtDateTime(acc.connectedAt) })
+                    : I18N.t('waActiveSession');
+                document.getElementById('logoutWaBtn').disabled = Boolean(s.busy);
+                showError(null);
+                return;
+            }
+
+            connectedBox.style.display = 'none';
+            linkingBox.style.display = 'block';
+
+            if (s.state === 'qr') {
+                badge.className = 'badge waiting';
+                badge.textContent = I18N.t('waWaitingQr');
+            } else if (s.state === 'pairing') {
+                badge.className = 'badge waiting';
+                badge.textContent = I18N.t('waWaitingPair');
+            } else if (s.state === 'authenticated') {
+                badge.className = 'badge info';
+                badge.textContent = I18N.t('waAuthed');
+            } else if (s.state === 'loading') {
+                badge.className = 'badge info';
+                badge.textContent = s.loadingPercent != null
+                    ? I18N.t('waLoadingPct', { pct: s.loadingPercent })
+                    : I18N.t('waLoading');
+            } else if (s.state === 'error' || s.state === 'disconnected') {
+                badge.className = 'badge cancelled';
+                badge.textContent = s.state === 'error' ? I18N.t('waError') : I18N.t('waDisconnected');
+            } else {
+                badge.className = 'badge info';
+                badge.textContent = I18N.t('waInitializing');
+            }
+
+            if (s.state === 'pairing' && s.pairingCode) {
+                setTab('pairing');
+            }
+
+            const qrImg = document.getElementById('waQr');
+            const qrLoading = document.getElementById('waQrLoading');
+            const qrLoadingText = document.getElementById('waQrLoadingText');
+            const qrMeta = document.getElementById('waQrMeta');
+
+            if (s.qrDataUrl && !s.authenticated) {
+                qrImg.src = s.qrDataUrl;
+                qrImg.style.display = 'block';
+                qrLoading.style.display = 'none';
+                qrMeta.textContent = s.qrUpdatedAt
+                    ? I18N.t('waQrUpdated', { time: fmtTime(s.qrUpdatedAt) })
+                    : I18N.t('waQrAuto');
+            } else {
+                qrImg.style.display = 'none';
+                qrLoading.style.display = 'block';
+                if (s.state === 'loading' && s.loadingPercent != null) {
+                    qrLoadingText.textContent = I18N.t('waQrSyncing', { pct: s.loadingPercent });
+                } else if (s.authenticated) {
+                    qrLoadingText.textContent = I18N.t('waQrActivating');
+                } else if (s.state === 'error') {
+                    qrLoadingText.textContent = I18N.t('waQrFailed');
+                } else {
+                    qrLoadingText.textContent = I18N.t('waQrPreparing');
+                }
+            }
+
+            const pairBox = document.getElementById('pairingResultBox');
+            const pairBtn = document.getElementById('requestPairBtn');
+            const pairHint = document.getElementById('pairingHint');
+            if (s.pairingCode) {
+                pairBox.style.display = 'block';
+                document.getElementById('pairingCodeText').textContent = s.pairingCode;
+                document.getElementById('pairingTargetPhone').textContent = s.pairingPhone ? '+' + s.pairingPhone : '';
+                if (s.pairingPhone && !document.getElementById('pairingPhoneInput').value) {
+                    document.getElementById('pairingPhoneInput').value = s.pairingPhone;
+                }
+            } else {
+                pairBox.style.display = 'none';
+            }
+
+            const canPair = Boolean(s.canRequestPairingCode && !s.authenticated && !s.busy);
+            pairBtn.disabled = !canPair;
+            if (!s.canRequestPairingCode && !s.authenticated) {
+                pairHint.style.display = 'block';
+                pairHint.textContent = I18N.t('waPairWait');
+            } else {
+                pairHint.style.display = 'none';
+            }
+
+            document.getElementById('refreshQrBtn').disabled = Boolean(s.busy);
+            showError(actionError || s.lastError || null);
+        }
+
+        async function apiPost(url, body) {
+            const res = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: body ? JSON.stringify(body) : '{}',
+            });
+            if (res.status === 401) {
+                location.href = '/login';
+                return null;
+            }
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(apiErr(data, 'Request failed'));
+            return data;
+        }
+
+        async function copyText(text, btn, originalKey) {
+            try {
+                await navigator.clipboard.writeText(text);
+                btn.textContent = I18N.t('waCopied');
+                setTimeout(() => { btn.textContent = I18N.t(originalKey); }, 2000);
+            } catch {
+                btn.textContent = I18N.t('waCopyManual');
+                setTimeout(() => { btn.textContent = I18N.t(originalKey); }, 2000);
+            }
+        }
+
+        document.getElementById('tabBtnQr').addEventListener('click', () => {
+            actionError = null;
+            setTab('qr');
+            if (lastStatus && lastStatus.state === 'pairing') {
+                apiPost('/api/whatsapp/cancel-pairing')
+                    .then((d) => { if (d && d.status) renderWhatsApp(d.status); })
+                    .catch((err) => { actionError = err.message; showError(actionError); });
+            }
+        });
+
+        document.getElementById('tabBtnPairing').addEventListener('click', () => {
+            actionError = null;
+            setTab('pairing');
+            showError(lastStatus && lastStatus.lastError ? lastStatus.lastError : null);
+        });
+
+        document.getElementById('pairingForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const phone = document.getElementById('pairingPhoneInput').value.trim();
+            if (!phone) return;
+            const btn = document.getElementById('requestPairBtn');
+            btn.disabled = true;
+            btn.textContent = I18N.t('waPairBusy');
+            actionError = null;
+            showError(null);
+            try {
+                const data = await apiPost('/api/whatsapp/pairing-code', { phone });
+                if (data && data.status) renderWhatsApp(data.status);
+            } catch (err) {
+                actionError = err.message;
+                showError(actionError);
+            } finally {
+                btn.textContent = I18N.t('waPairBtn');
+                if (lastStatus) renderWhatsApp(lastStatus);
+            }
+        });
+
+        document.getElementById('backToQrBtn').addEventListener('click', async () => {
+            actionError = null;
+            setTab('qr');
+            try {
+                const data = await apiPost('/api/whatsapp/cancel-pairing');
+                if (data && data.status) renderWhatsApp(data.status);
+            } catch (err) {
+                actionError = err.message;
+                showError(actionError);
+            }
+        });
+
+        document.getElementById('refreshQrBtn').addEventListener('click', async () => {
+            const btn = document.getElementById('refreshQrBtn');
+            btn.disabled = true;
+            btn.textContent = I18N.t('waRefreshing');
+            actionError = null;
+            showError(null);
+            try {
+                const data = await apiPost('/api/whatsapp/restart');
+                if (data && data.status) renderWhatsApp(data.status);
+            } catch (err) {
+                actionError = err.message;
+                showError(actionError);
+            } finally {
+                btn.textContent = I18N.t('waRefreshBtn');
+            }
+        });
+
+        document.getElementById('logoutWaBtn').addEventListener('click', async () => {
+            if (!confirm(I18N.t('waLogoutConfirm'))) return;
+            const btn = document.getElementById('logoutWaBtn');
+            btn.disabled = true;
+            btn.textContent = I18N.t('waLogoutBusy');
+            actionError = null;
+            try {
+                const data = await apiPost('/api/whatsapp/logout');
+                setTab('qr');
+                if (data && data.status) renderWhatsApp(data.status);
+            } catch (err) {
+                actionError = err.message;
+                showError(actionError);
+            } finally {
+                btn.textContent = I18N.t('waLogoutBtn');
+            }
+        });
+
+        document.getElementById('copyCodeBtn').addEventListener('click', (e) => {
+            const code = (lastStatus && lastStatus.pairingCode ? lastStatus.pairingCode : '').replace(/-/g, '');
+            if (code) copyText(code, e.currentTarget, 'waPairCopy');
+        });
+
+        document.getElementById('copyPhoneBtn').addEventListener('click', (e) => {
+            const phone = lastStatus && lastStatus.account && lastStatus.account.phone ? '+' + lastStatus.account.phone : '';
+            if (phone) copyText(phone, e.currentTarget, 'waCopyPhone');
+        });
+
+        function fetchWhatsAppStatus() {
             fetch('/api/whatsapp')
                 .then((r) => {
                     if (r.status === 401 || r.redirected) { location.href = '/login'; return null; }
                     return r.json();
                 })
-                .then((s) => {
-                    if (!s) return;
-                    const statusEl = document.getElementById('waStatus');
-                    const qrWrap = document.getElementById('waQrWrap');
-                    if (s.connected) {
-                        statusEl.innerHTML = '<span class="badge active">واتساب موصول</span>';
-                        qrWrap.style.display = 'none';
-                    } else if (s.qrDataUrl) {
-                        statusEl.innerHTML = '<span class="badge cancelled">بانتظار الربط</span>';
-                        document.getElementById('waQr').src = s.qrDataUrl;
-                        qrWrap.style.display = 'block';
-                    } else {
-                        statusEl.textContent = s.authenticated ? 'جارٍ الاتصال…' : 'جارٍ التحضير — انتظر ظهور رمز الربط…';
-                        qrWrap.style.display = 'none';
-                    }
-                })
+                .then((s) => { if (s) renderWhatsApp(s); })
                 .catch(() => {});
         }
-        pollWhatsApp();
-        setInterval(pollWhatsApp, 4000);
+
+        function startPollingFallback() {
+            if (pollTimer) return;
+            pollTimer = setInterval(fetchWhatsAppStatus, 4000);
+        }
+
+        function connectStream() {
+            if (typeof EventSource === 'undefined') {
+                fetchWhatsAppStatus();
+                startPollingFallback();
+                return;
+            }
+            sse = new EventSource('/api/whatsapp/stream');
+            sse.onmessage = (ev) => {
+                try {
+                    const data = JSON.parse(ev.data);
+                    renderWhatsApp(data);
+                } catch {}
+            };
+            sse.onerror = () => {
+                fetchWhatsAppStatus();
+                startPollingFallback();
+            };
+        }
+
+        I18N.onChange(() => {
+            if (lastStatus) renderWhatsApp(lastStatus);
+            if (lastContacts) renderContacts(lastContacts, lastOwner);
+            renderPromos(lastPromos);
+            updatePlanPreview();
+        });
+
+        loadPlan();
+        loadPromos();
+        loadContacts();
+        connectStream();
     </script>
 </body>
 </html>

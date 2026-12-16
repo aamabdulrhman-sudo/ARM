@@ -1,3 +1,4 @@
+const { EventEmitter } = require('events');
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcodeTerminal = require('qrcode-terminal');
 const QRCode = require('qrcode');
@@ -13,7 +14,7 @@ const reminders = require('./reminders');
 const { config } = require('./config');
 
 const HELP_TEXT = [
-    '🤖 بوت مawaid — ذكي وبدون أوامر ثابتة',
+    '🤖 بوت مواعيد — ذكي وبدون أوامر ثابتة',
     '',
     '• اكتب موعدك: "مقابلة مع ABC يوم 20/12 الساعة 10"',
     '• اسأل بلغة طبيعية: "وش مواعيدي هذا الاسبوع؟"',
@@ -24,42 +25,105 @@ const HELP_TEXT = [
 ].join('\n');
 
 const pending = new Map();
+const statusBus = new EventEmitter();
+statusBus.setMaxListeners(50);
 
 let client = null;
+let clientSeq = 0;
 
 const whatsappState = {
+    state: 'initializing', // initializing | qr | pairing | authenticated | loading | ready | disconnected | error
     connected: false,
     authenticated: false,
     qrDataUrl: null,
+    qrUpdatedAt: null,
+    pairingCode: null,
+    pairingPhone: null,
+    pairingUpdatedAt: null,
+    loadingPercent: null,
+    loadingMessage: null,
+    account: null,
+    lastError: null,
+    canRequestPairingCode: false,
+    busy: false,
 };
 
 let lastActivity = Date.now();
 let reconnectTimer = null;
+let watchdogTimer = null;
+let lifecyclePromise = null;
 
 function touchActivity() {
     lastActivity = Date.now();
 }
 
-function scheduleReconnect(delayMs) {
-    if (reconnectTimer) return;
-    reconnectTimer = setTimeout(async () => {
-        reconnectTimer = null;
-        if (whatsappState.connected) return;
-        console.log('🔄 إعادة الاتصال بواتساب...');
-        try {
-            await client.destroy();
-        } catch {
-        }
-        initializeWithRetry(0);
-    }, delayMs);
-}
-
 function getStatus() {
     return {
+        state: whatsappState.state,
         connected: whatsappState.connected,
         authenticated: whatsappState.authenticated,
         qrDataUrl: whatsappState.qrDataUrl,
+        qrUpdatedAt: whatsappState.qrUpdatedAt,
+        pairingCode: whatsappState.pairingCode,
+        pairingPhone: whatsappState.pairingPhone,
+        pairingUpdatedAt: whatsappState.pairingUpdatedAt,
+        loadingPercent: whatsappState.loadingPercent,
+        loadingMessage: whatsappState.loadingMessage,
+        account: whatsappState.account ? { ...whatsappState.account } : null,
+        lastError: whatsappState.lastError,
+        canRequestPairingCode: whatsappState.canRequestPairingCode,
+        busy: whatsappState.busy,
+        metaEnabled: messenger.isMetaEnabled(),
     };
+}
+
+function emitStatus() {
+    statusBus.emit('status', getStatus());
+}
+
+function subscribeStatus(listener) {
+    statusBus.on('status', listener);
+    return () => statusBus.off('status', listener);
+}
+
+function normalizePhone(raw) {
+    const arabicDigits = {
+        '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4',
+        '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
+        '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4',
+        '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
+    };
+    let s = String(raw || '').replace(/[٠-٩۰-۹]/g, (d) => arabicDigits[d] || d);
+    s = s.replace(/\D/g, '');
+    if (s.startsWith('00')) s = s.slice(2);
+    if (/^05\d{8}$/.test(s)) s = '966' + s.slice(1);
+    return s;
+}
+
+function formatPairingCode(code) {
+    const clean = String(code || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (clean.length === 8) return `${clean.slice(0, 4)}-${clean.slice(4)}`;
+    return clean;
+}
+
+function clearReconnectTimer() {
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+}
+
+function scheduleReconnect(delayMs, wipeSession = false) {
+    if (reconnectTimer || whatsappState.busy) return;
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (whatsappState.connected || whatsappState.busy) return;
+        console.log('🔄 إعادة الاتصال بواتساب...');
+        const op = wipeSession ? disconnectAndLogout() : restartConnection();
+        op.catch((err) => {
+            console.error('فشلت إعادة الاتصال:', err && err.message ? err.message : err);
+        });
+    }, delayMs);
 }
 
 function puppeteerArgs() {
@@ -83,6 +147,32 @@ function clearStaleLocks() {
         } catch {
         }
     }
+}
+
+function removeSessionDir() {
+    const sessionDir = path.join(config.authDir, 'session');
+    try {
+        fs.rmSync(sessionDir, { recursive: true, force: true });
+    } catch (err) {
+        console.error('تعذر حذف مجلد الجلسة:', err && err.message ? err.message : err);
+    }
+}
+
+function resetStateForInit() {
+    whatsappState.state = 'initializing';
+    whatsappState.connected = false;
+    whatsappState.authenticated = false;
+    whatsappState.qrDataUrl = null;
+    whatsappState.qrUpdatedAt = null;
+    whatsappState.pairingCode = null;
+    whatsappState.pairingPhone = null;
+    whatsappState.pairingUpdatedAt = null;
+    whatsappState.loadingPercent = null;
+    whatsappState.loadingMessage = null;
+    whatsappState.account = null;
+    whatsappState.lastError = null;
+    whatsappState.canRequestPairingCode = false;
+    emitStatus();
 }
 
 function addAppointment(jid, title, eventAt) {
@@ -212,21 +302,10 @@ async function handleMedia(msg, jid) {
     }
 }
 
-async function captureContact(msg) {
-    try {
-        const contact = await msg.getContact();
-        const name = String((contact && (contact.pushname || contact.name)) || '').trim();
-        db.upsertContact(msg.from, name);
-    } catch {
-        // تجاهل — الاسم اختياري
-    }
-}
-
 async function handleMessage(msg) {
     if (msg.fromMe) return;
-    const jid = msg.from;
-
-    captureContact(msg);
+    const jid = msg.from || '';
+    if (!jid || jid === 'status@broadcast' || jid.endsWith('@g.us') || jid.endsWith('@newsletter')) return;
 
     if (msg.hasMedia) return handleMedia(msg, jid);
 
@@ -279,60 +358,270 @@ async function handleMessage(msg) {
     return messenger.send(jid, HELP_TEXT);
 }
 
-function start() {
+async function exposeIfAbsent(page, name, fn) {
+    const exists = await page.evaluate((n) => n in window, name);
+    if (!exists) {
+        await page.exposeFunction(name, fn);
+    }
+}
+
+function installLoginCompat(targetClient) {
+    const origInject = targetClient.inject.bind(targetClient);
+
+    targetClient.inject = async function compatInject() {
+        const page = this.pupPage;
+        if (!page) return origInject();
+
+        const authTimeout = this.options.authTimeoutMs || 60000;
+        await page.waitForFunction(
+            () => {
+                if (typeof window.Debug === 'undefined' || !window.Debug.VERSION) return false;
+                try {
+                    const st = window.require && window.require('WAWebSocketModel')?.Socket?.state;
+                    if (st && st !== 'OPENING' && st !== 'UNLAUNCHED' && st !== 'PAIRING') return true;
+                } catch {}
+                try {
+                    if (window.require && window.require('WAWebConnModel')?.Conn?.ref) return true;
+                } catch {}
+                if (document.querySelector('[data-ref]')) return true;
+                return false;
+            },
+            { timeout: authTimeout },
+        );
+
+        const pageMode = await page.evaluate(() => {
+            let sockState = null;
+            try {
+                sockState = window.require && window.require('WAWebSocketModel')?.Socket?.state || null;
+            } catch {}
+            return {
+                hasSocket: Boolean(sockState),
+                sockState,
+                isLoginPath: location.pathname.startsWith('/login'),
+            };
+        });
+
+        if (pageMode.hasSocket) {
+            return origInject();
+        }
+
+        // New WhatsApp Web /login/ route where WAWebSocketModel.Socket is absent until linked
+        try {
+            await this.setDeviceName(this.options.deviceName, this.options.browserName);
+        } catch {}
+
+        await exposeIfAbsent(page, 'onQRChangedEvent', async (qr) => {
+            if (qr) this.emit('qr', qr);
+        });
+
+        await exposeIfAbsent(page, 'onMawaidSocketReady', async () => {
+            try {
+                await origInject();
+            } catch (err) {
+                console.error('فشل استكمال الحقن بعد الدخول:', err && err.message ? err.message : err);
+            }
+        });
+
+        await page.evaluate(async () => {
+            if (window.__mawaidLoginHooked) return;
+            window.__mawaidLoginHooked = true;
+
+            let lastQr = null;
+            const emitQr = (val) => {
+                if (!val || val === lastQr) return;
+                lastQr = val;
+                window.onQRChangedEvent(val);
+            };
+
+            const extractFromDom = () => {
+                const raw = document.querySelector('[data-ref]')?.getAttribute('data-ref') || '';
+                if (!raw) return null;
+                const hashIdx = raw.indexOf('#');
+                return hashIdx > -1 ? raw.slice(hashIdx + 1) : raw;
+            };
+
+            let buildQr = null;
+            try {
+                const registrationInfo = await window.require('WAWebSignalStoreApi').waSignalStore.getRegistrationInfo();
+                const noiseKeyPair = await window.require('WAWebUserPrefsInfoStore').waNoiseInfo.get();
+                const staticKeyB64 = window.require('WABase64').encodeB64(noiseKeyPair.staticKeyPair.pubKey);
+                const identityKeyB64 = window.require('WABase64').encodeB64(registrationInfo.identityKeyPair.pubKey);
+                const advSecretKey = await window.require('WAWebUserPrefsMultiDevice').getADVSecretKey();
+                const platform = window.require('WAWebCompanionRegClientUtils').DEVICE_PLATFORM;
+                buildQr = (ref) => (ref ? `${ref},${staticKeyB64},${identityKeyB64},${advSecretKey},${platform}` : null);
+            } catch {}
+
+            try {
+                const conn = window.require('WAWebConnModel')?.Conn;
+                if (conn) {
+                    const initial = (buildQr && buildQr(conn.ref)) || extractFromDom();
+                    emitQr(initial);
+                    conn.on('change:ref', (_, ref) => {
+                        if (!ref) return;
+                        emitQr((buildQr && buildQr(ref)) || extractFromDom());
+                    });
+                } else {
+                    emitQr(extractFromDom());
+                }
+            } catch {
+                emitQr(extractFromDom());
+            }
+
+            const domTimer = setInterval(() => {
+                try {
+                    const st = window.require && window.require('WAWebSocketModel')?.Socket?.state;
+                    if (st && st !== 'UNPAIRED' && st !== 'UNPAIRED_IDLE' && st !== 'OPENING') {
+                        clearInterval(domTimer);
+                        window.onMawaidSocketReady();
+                        return;
+                    }
+                } catch {}
+                const domQr = extractFromDom();
+                if (domQr) emitQr(domQr);
+            }, 2000);
+        });
+    };
+}
+
+function createClient() {
     clearStaleLocks();
-    client = new Client({
+    const seq = ++clientSeq;
+    const currentClient = new Client({
         authStrategy: new LocalAuth({ dataPath: config.authDir }),
         authTimeoutMs: 120000,
         puppeteer: puppeteerOptions(),
     });
-    messenger.init(client);
+    installLoginCompat(currentClient);
+    client = currentClient;
+    messenger.init(currentClient);
 
-    client.on('qr', (qr) => {
+    currentClient.on('qr', (qr) => {
+        if (seq !== clientSeq) return;
+        clearReconnectTimer();
         touchActivity();
+        whatsappState.canRequestPairingCode = true;
+        whatsappState.lastError = null;
         console.log('📱 امسح رمز QR من لوحة التحكم أو من الطرفية:');
         qrcodeTerminal.generate(qr, { small: true });
-        whatsappState.qrDataUrl = null;
-        QRCode.toDataURL(qr, { margin: 1, width: 320 })
-            .then((url) => { whatsappState.qrDataUrl = url; })
-            .catch(() => {});
+        QRCode.toDataURL(qr, {
+            margin: 2,
+            width: 320,
+            color: { dark: '#111b21', light: '#ffffff' },
+        })
+            .then((url) => {
+                if (seq !== clientSeq || whatsappState.connected || whatsappState.authenticated) return;
+                whatsappState.qrDataUrl = url;
+                whatsappState.qrUpdatedAt = Date.now();
+                if (whatsappState.state !== 'pairing') {
+                    whatsappState.state = 'qr';
+                }
+                emitStatus();
+            })
+            .catch((err) => {
+                console.error('فشل توليد صورة QR:', err && err.message ? err.message : err);
+            });
     });
-    client.on('authenticated', () => {
+
+    currentClient.on('code', (code) => {
+        if (seq !== clientSeq || whatsappState.connected || whatsappState.authenticated) return;
+        touchActivity();
+        whatsappState.pairingCode = formatPairingCode(code);
+        whatsappState.pairingUpdatedAt = Date.now();
+        whatsappState.state = 'pairing';
+        whatsappState.lastError = null;
+        console.log('🔢 رمز ربط واتساب برقم الجوال:', whatsappState.pairingCode);
+        emitStatus();
+    });
+
+    currentClient.on('authenticated', () => {
+        if (seq !== clientSeq) return;
         touchActivity();
         console.log('🔐 تم المصادقة');
         whatsappState.authenticated = true;
+        whatsappState.state = 'authenticated';
+        whatsappState.qrDataUrl = null;
+        whatsappState.pairingCode = null;
+        whatsappState.pairingPhone = null;
+        whatsappState.pairingUpdatedAt = null;
+        whatsappState.canRequestPairingCode = false;
+        whatsappState.lastError = null;
+        emitStatus();
     });
-    client.on('ready', () => {
+
+    currentClient.on('loading_screen', (percent, message) => {
+        if (seq !== clientSeq || whatsappState.connected) return;
         touchActivity();
-        console.log('✅ البوت جاهز — أرسل "مساعدة" من أي محادثة');
+        whatsappState.state = 'loading';
+        whatsappState.loadingPercent = Number.isFinite(Number(percent)) ? Number(percent) : null;
+        whatsappState.loadingMessage = message ? String(message) : null;
+        emitStatus();
+    });
+
+    currentClient.on('ready', () => {
+        if (seq !== clientSeq) return;
+        touchActivity();
+        const info = currentClient.info || null;
+        whatsappState.account = {
+            phone: info && info.wid && info.wid.user ? String(info.wid.user) : '',
+            name: info && info.pushname ? String(info.pushname) : '',
+            platform: info && info.platform ? String(info.platform) : '',
+            connectedAt: Date.now(),
+        };
+        if (whatsappState.account.phone) {
+            try { db.setSetting('connected_whatsapp_phone', whatsappState.account.phone); } catch {}
+        }
         whatsappState.connected = true;
         whatsappState.authenticated = true;
+        whatsappState.state = 'ready';
         whatsappState.qrDataUrl = null;
+        whatsappState.qrUpdatedAt = null;
+        whatsappState.pairingCode = null;
+        whatsappState.pairingPhone = null;
+        whatsappState.pairingUpdatedAt = null;
+        whatsappState.loadingPercent = null;
+        whatsappState.loadingMessage = null;
+        whatsappState.canRequestPairingCode = false;
+        whatsappState.lastError = null;
+        console.log(`✅ البوت جاهز (${whatsappState.account.phone || 'واتساب متصل'}) — أرسل "مساعدة" من أي محادثة`);
+        emitStatus();
     });
-    client.on('disconnected', (reason) => {
+
+    currentClient.on('disconnected', (reason) => {
+        if (seq !== clientSeq) return;
         touchActivity();
         console.log('🔌 انقطع الاتصال:', reason);
         whatsappState.connected = false;
         whatsappState.authenticated = false;
-        scheduleReconnect(8000);
+        whatsappState.account = null;
+        whatsappState.qrDataUrl = null;
+        whatsappState.pairingCode = null;
+        whatsappState.pairingPhone = null;
+        whatsappState.canRequestPairingCode = false;
+        whatsappState.state = 'disconnected';
+        whatsappState.lastError = reason ? `انقطع الاتصال (${reason})` : 'انقطع الاتصال بواتساب';
+        emitStatus();
+        const isLogout = String(reason || '').toUpperCase().includes('LOGOUT');
+        scheduleReconnect(6000, isLogout);
     });
-    client.on('auth_failure', (m) => {
+
+    currentClient.on('auth_failure', (m) => {
+        if (seq !== clientSeq) return;
         touchActivity();
         console.error('❌ فشلت المصادقة:', m);
         whatsappState.connected = false;
         whatsappState.authenticated = false;
+        whatsappState.account = null;
+        whatsappState.qrDataUrl = null;
+        whatsappState.pairingCode = null;
+        whatsappState.canRequestPairingCode = false;
+        whatsappState.state = 'error';
+        whatsappState.lastError = m ? `فشلت المصادقة: ${m}` : 'فشلت المصادقة مع واتساب';
+        emitStatus();
         scheduleReconnect(8000);
     });
 
-    setInterval(() => {
-        if (whatsappState.connected) return;
-        if (Date.now() - lastActivity < 150000) return;
-        console.log('⏰ العميل صامت — إحياء...');
-        touchActivity();
-        scheduleReconnect(0);
-    }, 45000);
-
-    client.on('message', async (msg) => {
+    currentClient.on('message', async (msg) => {
+        if (seq !== clientSeq) return;
         try {
             await handleMessage(msg);
         } catch (err) {
@@ -340,26 +629,244 @@ function start() {
         }
     });
 
-    initializeWithRetry(0);
+    return { currentClient, seq };
 }
 
-function initializeWithRetry(attempt) {
-    client.initialize().catch(async (err) => {
+function start() {
+    resetStateForInit();
+    const { currentClient, seq } = createClient();
+
+    if (!watchdogTimer) {
+        watchdogTimer = setInterval(() => {
+            if (whatsappState.connected || whatsappState.busy || whatsappState.state === 'error') return;
+            if (Date.now() - lastActivity < 150000) return;
+            console.log('⏰ العميل صامت — إحياء...');
+            touchActivity();
+            scheduleReconnect(0);
+        }, 45000);
+    }
+
+    initializeWithRetry(currentClient, seq, 0);
+}
+
+function initializeWithRetry(targetClient, seq, attempt) {
+    if (seq !== clientSeq) return;
+    targetClient.initialize().then(() => {
+        if (seq !== clientSeq) {
+            targetClient.destroy().catch(() => {});
+        }
+    }).catch(async (err) => {
+        if (seq !== clientSeq) {
+            targetClient.destroy().catch(() => {});
+            return;
+        }
         const msg = err && err.message ? err.message : String(err);
         console.error(`فشل إقلاع واتساب (محاولة ${attempt + 1}):`, msg);
         if (attempt >= 4) {
-            console.error('توقفت المحاولات — أعد تشغيل الحاوية: docker restart mawaid');
+            console.error('توقفت المحاولات — يمكنك إعادة المحاولة من لوحة التحكم');
+            whatsappState.state = 'error';
+            whatsappState.lastError = `تعذر تشغيل جلسة واتساب: ${msg}`;
+            whatsappState.canRequestPairingCode = false;
+            emitStatus();
             return;
         }
+        whatsappState.lastError = `إعادة محاولة الاتصال (${attempt + 1}/5)…`;
+        emitStatus();
         console.log('إعادة المحاولة بعد 10 ثوانٍ...');
         setTimeout(async () => {
+            if (seq !== clientSeq || whatsappState.busy) return;
             try {
-                await client.destroy();
+                await targetClient.destroy();
             } catch {
             }
-            initializeWithRetry(attempt + 1);
+            if (seq !== clientSeq || whatsappState.busy) return;
+            const next = createClient();
+            initializeWithRetry(next.currentClient, next.seq, attempt + 1);
         }, 10000);
     });
 }
 
-module.exports = { start, getStatus };
+function makeError(message, statusCode) {
+    const err = new Error(message);
+    err.statusCode = statusCode;
+    return err;
+}
+
+async function requestPairingCode(rawPhone) {
+    if (whatsappState.connected || whatsappState.authenticated) {
+        throw makeError('واتساب مرتبط بالفعل — افصله أولًا لربط رقم آخر', 409);
+    }
+    if (whatsappState.busy) {
+        throw makeError('هناك عملية جارية حاليًا — انتظر لحظة ثم حاول مجددًا', 409);
+    }
+    const phone = normalizePhone(rawPhone);
+    if (!/^\d{10,15}$/.test(phone)) {
+        throw makeError('أدخل رقم جوال صحيح بالصيغة الدولية (مثل 9665XXXXXXXX أو 05XXXXXXXX)', 400);
+    }
+    if (!client || !client.pupPage || !whatsappState.canRequestPairingCode) {
+        throw makeError('جلسة واتساب ما زالت قيد التهيئة — انتظر بضع ثوانٍ حتى يجهز الربط ثم حاول مجددًا', 503);
+    }
+
+    whatsappState.busy = true;
+    whatsappState.lastError = null;
+    whatsappState.pairingPhone = phone;
+    emitStatus();
+    try {
+        const page = client.pupPage;
+        const activeClient = client;
+        await exposeIfAbsent(page, 'onCodeReceivedEvent', async (c) => {
+            if (c) activeClient.emit('code', c);
+            return c;
+        });
+        const code = await page.evaluate(async (phoneNumber) => {
+            const getCode = async () => {
+                const api = window.require('WAWebAltDeviceLinkingApi');
+                api.setPairingType('ALT_DEVICE_LINKING');
+                await api.initializeAltDeviceLinking();
+                return api.startAltLinkingFlow(phoneNumber, true);
+            };
+            if (window.codeInterval) {
+                clearInterval(window.codeInterval);
+            }
+            window.codeInterval = setInterval(async () => {
+                try {
+                    const state = window.require('WAWebSocketModel')?.Socket?.state;
+                    if (state && state !== 'UNPAIRED' && state !== 'UNPAIRED_IDLE') {
+                        clearInterval(window.codeInterval);
+                        return;
+                    }
+                    const nextCode = await getCode();
+                    window.onCodeReceivedEvent(nextCode);
+                } catch {}
+            }, 180000);
+            return window.onCodeReceivedEvent(await getCode());
+        }, phone);
+
+        const formattedCode = formatPairingCode(code);
+        touchActivity();
+        whatsappState.pairingCode = formattedCode;
+        whatsappState.pairingUpdatedAt = Date.now();
+        whatsappState.state = 'pairing';
+        whatsappState.lastError = null;
+        return { code: String(code), formattedCode, phone };
+    } catch (err) {
+        whatsappState.pairingPhone = null;
+        const detail = err && err.message ? err.message : String(err);
+        whatsappState.lastError = `تعذر توليد كود الربط: ${detail}`;
+        throw makeError(`تعذر توليد كود الربط — تأكد من صحة الرقم وحاول مجددًا (${detail})`, 500);
+    } finally {
+        whatsappState.busy = false;
+        emitStatus();
+    }
+}
+
+async function switchToQr() {
+    if (whatsappState.connected || whatsappState.authenticated) return getStatus();
+    if (whatsappState.busy) {
+        throw makeError('هناك عملية جارية حاليًا — انتظر لحظة', 409);
+    }
+    whatsappState.pairingCode = null;
+    whatsappState.pairingPhone = null;
+    whatsappState.pairingUpdatedAt = null;
+    if (client && client.pupPage && whatsappState.state === 'pairing') {
+        try {
+            await client.pupPage.evaluate(async () => {
+                if (window.codeInterval) {
+                    clearInterval(window.codeInterval);
+                    window.codeInterval = undefined;
+                }
+                try { window.require('WAWebLaunchSocketUtils')?.refreshQR?.(); } catch {}
+                try { window.require('WAWebCmd')?.Cmd?.refreshQR?.(); } catch {}
+                try {
+                    const api = window.require('WAWebAltDeviceLinkingApi');
+                    api?.setPairingType?.('QR_LINKING');
+                    await api?.initializeQRLinking?.();
+                } catch {}
+            });
+        } catch {
+            return restartConnection();
+        }
+    }
+    whatsappState.state = whatsappState.qrDataUrl ? 'qr' : 'initializing';
+    whatsappState.lastError = null;
+    emitStatus();
+    return getStatus();
+}
+
+async function runLifecycle(fn) {
+    if (lifecyclePromise) return lifecyclePromise;
+    whatsappState.busy = true;
+    emitStatus();
+    lifecyclePromise = (async () => {
+        try {
+            return await fn();
+        } finally {
+            whatsappState.busy = false;
+            lifecyclePromise = null;
+            emitStatus();
+        }
+    })();
+    return lifecyclePromise;
+}
+
+async function destroyCurrentClient(doLogout) {
+    clearReconnectTimer();
+    const oldClient = client;
+    clientSeq++;
+    client = null;
+    messenger.init(null);
+    if (!oldClient) return;
+
+    if (doLogout && oldClient.pupPage) {
+        try {
+            await Promise.race([
+                oldClient.logout(),
+                new Promise((resolve) => setTimeout(resolve, 8000)),
+            ]);
+        } catch {
+        }
+    }
+    try {
+        await Promise.race([
+            oldClient.destroy(),
+            new Promise((resolve) => setTimeout(resolve, 6000)),
+        ]);
+    } catch {
+    }
+}
+
+function restartConnection() {
+    return runLifecycle(async () => {
+        console.log('🔄 إعادة تهيئة اتصال واتساب...');
+        await destroyCurrentClient(false);
+        resetStateForInit();
+        touchActivity();
+        const { currentClient, seq } = createClient();
+        initializeWithRetry(currentClient, seq, 0);
+        return getStatus();
+    });
+}
+
+function disconnectAndLogout() {
+    return runLifecycle(async () => {
+        console.log('🔓 فصل حساب واتساب ومسح الجلسة...');
+        try { db.deleteSetting('connected_whatsapp_phone'); } catch {}
+        await destroyCurrentClient(true);
+        removeSessionDir();
+        resetStateForInit();
+        touchActivity();
+        const { currentClient, seq } = createClient();
+        initializeWithRetry(currentClient, seq, 0);
+        return getStatus();
+    });
+}
+
+module.exports = {
+    start,
+    getStatus,
+    subscribeStatus,
+    requestPairingCode,
+    switchToQr,
+    restartConnection,
+    disconnectAndLogout,
+};

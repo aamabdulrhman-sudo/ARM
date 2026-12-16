@@ -1,0 +1,576 @@
+(function () {
+    const STORAGE_KEY = 'mawaid_lang';
+    const DICT = {
+        ar: {
+            brand: 'مواعيد',
+            langSwitch: 'EN',
+            // Nav
+            navHome: 'الرئيسية',
+            navSubscribe: 'الاشتراك',
+            navUnsubscribe: 'إلغاء الاشتراك',
+            navTerms: 'الشروط والسياسة',
+            navAdminLogin: 'دخول المشرف',
+            navDashboard: 'لوحة التحكم',
+            navLogs: 'السجلات',
+            navViewSite: 'عرض الموقع',
+            navLogout: 'خروج',
+            // Page titles
+            titleHome: 'مواعيد — إدارة وتذكير المواعيد عبر واتساب',
+            titleTerms: 'شروط وسياسة الاستخدام — مواعيد',
+            titleLogin: 'دخول المشرف — مواعيد',
+            titleSetup: 'إعداد حساب المشرف — مواعيد',
+            titleDashboard: 'لوحة المشرف — مواعيد',
+            titleLogs: 'سجل الأرقام — مواعيد',
+            titleAppointments: 'المواعيد — مواعيد',
+            // Home
+            setupBannerTitle: 'إعداد النظام لأول مرة',
+            setupBannerSub: 'أنشئ حساب المشرف للوصول إلى لوحة التحكم وإدارة المشتركين والباقات.',
+            setupBannerBtn: 'إنشاء حساب المشرف',
+            heroEyebrow: 'خدمة تذكير ذكية عبر واتساب',
+            heroTitle: 'رتّب مواعيدك بدون تطبيقات إضافية',
+            heroDesc: 'أرسل موعدك نصًا أو صورة أو ملف PDF عبر واتساب، وسيتولى النظام تسجيله وتذكيرك قبل الموعد بيوم وصباح يومه بالتاريخين الميلادي والهجري.',
+            heroCtaPrimary: 'ابدأ الاشتراك',
+            heroCtaSecondary: 'اطلع على الشروط',
+            heroMeta1: 'فهم ذكي للرسائل العربية',
+            heroMeta2: 'تذكير تلقائي مزدوج',
+            heroMeta3: 'إلغاء اشتراك ذاتي بأمان',
+            previewHeader: 'مواعيد',
+            previewOnline: 'متصل الآن',
+            previewUserMsg: 'مقابلة مع شركة أفق يوم 20/12 الساعة 10 صباحًا',
+            previewBotLine1: 'تم تسجيل الموعد رقم 14',
+            previewBotLine2: 'مقابلة مع شركة أفق',
+            previewBotLine3: 'الأحد 20 ديسمبر 2026 — 10:00',
+            previewBotLine4: '11 رجب 1448 هـ',
+            previewBotLine5: 'التذكير: قبل الموعد بيوم وصباح يومه',
+            sectionHowTitle: 'كيف تعمل الخدمة',
+            sectionHowSub: 'ثلاث خطوات بسيطة تجعل جدولك منظمًا طوال الشهر.',
+            feat1Title: 'إدخال طبيعي بدون أوامر',
+            feat1Desc: 'اكتب موعدك بأسلوبك المعتاد أو أرسل صورة بطاقة أو ملف PDF، ويتم استخراج التاريخ والوقت تلقائيًا.',
+            feat2Title: 'تذكير في الوقت المناسب',
+            feat2Desc: 'يصلك تذكيران لكل موعد: صباح اليوم السابق وصباح يوم الموعد حتى لا يفوتك أي التزام.',
+            feat3Title: 'تقويم هجري وميلادي',
+            feat3Desc: 'يعرض النظام كل موعد بالتاريخين الميلادي والهجري معًا لتأكيد واضح ودقيق.',
+            sarCurrency: 'ر.س',
+            promoLabel: 'كود الخصم (اختياري)',
+            promoPlaceholder: 'أدخل الكود مثل SAVE20',
+            promoApply: 'تطبيق',
+            promoRemove: 'إزالة',
+            priceOriginal: 'السعر الأساسي',
+            priceDirectDiscount: 'خصم مباشر',
+            pricePromoDiscount: 'خصم الكود ({code})',
+            priceFinal: 'الإجمالي النهائي',
+            subFormTitle: 'سجّل بياناتك للاشتراك',
+            subNameLabel: 'الاسم الكامل',
+            subNamePlaceholder: 'اكتب اسمك الكامل',
+            subPhoneLabel: 'رقم الجوال (واتساب)',
+            subPhonePlaceholder: '05XXXXXXXX أو 9665XXXXXXXX',
+            agreeTermsPrefix: 'أقرّ وأوافق على',
+            agreeTermsLink: 'شروط وسياسة الاستخدام',
+            agreeTermsSuffix: 'وأتحمل كامل المسؤولية عن صحة الرقم المضاف.',
+            subBtn: 'تأكيد الاشتراك',
+            subLoading: 'جارٍ التسجيل…',
+            subNote: 'يُضاف اسمك ورقمك مباشرة إلى قائمة المشتركين في المنصة.',
+            subOkNew: 'تم تسجيل اشتراكك بنجاح',
+            subOkUpdated: 'تم تحديث بيانات اشتراكك بنجاح',
+            subOkDetailPrice: 'تمت إضافة {name} (+{phone}) مباشرة إلى قائمة المشتركين بسعر {price} ر.س.',
+            // Unsubscribe
+            unsubTitle: 'إلغاء الاشتراك',
+            unsubDesc: 'للتحقق من ملكيتك للرقم، نرسل رمز تحقق من 6 أرقام إلى واتسابك قبل حذف الرقم وإيقاف التذكيرات.',
+            unsubPhoneLabel: 'رقم الجوال المسجّل (واتساب)',
+            unsubSendBtn: 'إرسال رمز التحقق عبر واتساب',
+            unsubSending: 'جارٍ إرسال الرمز…',
+            unsubOtpLabel: 'رمز التحقق (6 أرقام)',
+            unsubConfirmBtn: 'تأكيد إلغاء الاشتراك',
+            unsubConfirming: 'جارٍ التحقق…',
+            unsubResend: 'إعادة إرسال الرمز',
+            unsubResendIn: 'إعادة الإرسال بعد {sec} ث',
+            unsubChangePhone: 'تغيير الرقم',
+            unsubSentMsg: 'تم إرسال رمز تحقق من 6 أرقام إلى واتساب +{phone} (صالح لمدة 5 دقائق).',
+            unsubResentMsg: 'تم إرسال رمز تحقق جديد إلى واتساب +{phone} (صالح لمدة 5 دقائق).',
+            unsubOkTitle: 'تم إلغاء اشتراكك بنجاح',
+            unsubOkDetail: 'تم حذف الرقم +{phone} من قائمة المشتركين وإيقاف جميع التذكيرات القادمة.',
+            footerHome: 'مواعيد — إدارة وتذكير المواعيد عبر واتساب',
+            footerAdmin: 'مواعيد — لوحة الإدارة',
+            // Terms page
+            termsHeading: 'شروط وسياسة الاستخدام',
+            termsUpdated: 'آخر تحديث: 2026 — تسري هذه الشروط فور استخدام الموقع أو التسجيل في الخدمة.',
+            termsBackHome: 'العودة للصفحة الرئيسية',
+            // Login & Setup
+            loginTitle: 'دخول المشرف',
+            loginSub: 'إدارة ربط واتساب، باقة الاشتراك، المشتركين، والسجلات.',
+            usernameLabel: 'اسم المستخدم',
+            passwordLabel: 'كلمة المرور',
+            confirmPasswordLabel: 'تأكيد كلمة المرور',
+            loginBtn: 'تسجيل الدخول',
+            setupTitle: 'إعداد حساب المشرف',
+            setupSub: 'لأول تشغيل فقط — أنشئ اسم المستخدم وكلمة المرور.',
+            setupBtn: 'إنشاء الحساب والدخول',
+            // Dashboard
+            welcomeOwner: '{owner}',
+            waTitle: 'ربط واتساب المنصة',
+            waSub: 'لحساب المدير فقط — العملاء يراسلون هذا الرقم مباشرة ولا يربطون أرقامهم بالموقع.',
+            waChecking: 'جارٍ فحص الحالة…',
+            waMetaNotice: 'الإرسال مهيأ حاليًا عبر Meta WhatsApp Cloud API الرسمي. يمكنك إدارة جلسة واتساب ويب أدناه عند الحاجة.',
+            waConnected: 'متصل ومفعّل',
+            waWaitingQr: 'بانتظار مسح QR',
+            waWaitingPair: 'بانتظار كود الربط',
+            waAuthed: 'تمت المصادقة',
+            waLoading: 'جارٍ التحميل…',
+            waLoadingPct: 'جارٍ التحميل ({pct}%)',
+            waError: 'خطأ في الاتصال',
+            waDisconnected: 'مفصول',
+            waInitializing: 'جارٍ التهيئة…',
+            waDefaultName: 'حساب واتساب المنصة',
+            waConnectedSince: 'متصل منذ: {time}',
+            waActiveSession: 'جلسة نشطة',
+            waCopyPhone: 'نسخ الرقم',
+            waCopied: 'تم النسخ',
+            waCopyManual: 'انسخ يدويًا',
+            waLogoutBtn: 'فصل الحساب / تبديل الرقم',
+            waLogoutBusy: 'جارٍ الفصل…',
+            waLogoutConfirm: 'هل تريد فصل حساب واتساب الحالي؟ سيتوقف البوت مؤقتًا حتى تربط رقمًا جديدًا.',
+            waTabQr: 'مسح رمز QR',
+            waTabPair: 'الربط برقم الجوال (Pairing Code)',
+            waQrStep1: 'افتح تطبيق <strong>واتساب</strong> على جوال المنصة.',
+            waQrStep2: 'اذهب إلى <strong>الإعدادات</strong> ← <strong>الأجهزة المرتبطة</strong> ← <strong>ربط جهاز</strong>.',
+            waQrStep3: 'وجّه الكاميرا نحو رمز الـ QR الظاهر بجانبك.',
+            waQrAuto: 'يتحدث الرمز تلقائيًا كل 20 ثانية تقريبًا.',
+            waQrUpdated: 'آخر تحديث للرمز: {time}',
+            waQrPreparing: 'جارٍ تحضير رمز QR… قد يستغرق 10–20 ثانية.',
+            waQrSyncing: 'تمت المصادقة — جارٍ مزامنة المحادثات ({pct}%)…',
+            waQrActivating: 'تمت المصادقة — جارٍ تفعيل البوت…',
+            waQrFailed: 'تعذر توليد رمز QR — اضغط «تحديث الرمز» لإعادة المحاولة.',
+            waRefreshBtn: 'تحديث الرمز / إعادة الاتصال',
+            waRefreshing: 'جارٍ التحديث…',
+            waPairIntro: 'بديل لمسح الكاميرا: أدخل رقم جوال واتساب المنصة بالصيغة الدولية (أو 05XXXXXXXX) لتوليد رمز ربط من 8 خانات.',
+            waPairBtn: 'توليد رمز الربط',
+            waPairBusy: 'جارٍ التوليد…',
+            waPairWait: 'انتظر بضع ثوانٍ حتى تكتمل التهيئة ليصبح توليد الكود متاحًا.',
+            waPairTarget: 'أدخل هذا الرمز في واتساب على الرقم',
+            waPairCopy: 'نسخ الرمز',
+            waPairBack: 'العودة لرمز QR',
+            waPairStep1: 'افتح <strong>واتساب</strong> على جوال الرقم المدخل (قد يصلك إشعار مباشر للربط).',
+            waPairStep2: 'أو اذهب إلى <strong>الأجهزة المرتبطة</strong> ← <strong>ربط جهاز</strong> ← <strong>الربط برقم الهاتف بدلاً من ذلك</strong>.',
+            waPairStep3: 'أدخل الرمز المكوّن من 8 خانات لإتمام الربط.',
+            // Plan & Promos
+            planCardTitle: 'باقة الاشتراك والخصم المباشر',
+            planCardSub: 'عدّل سعر الباقة، المميزات، أو فعّل خصمًا مباشرًا يظهر فورًا في الصفحة الرئيسية.',
+            planNameArLabel: 'عنوان الباقة (عربي)',
+            planNameEnLabel: 'عنوان الباقة (إنجليزي)',
+            planBasePriceLabel: 'قيمة الباقة الأساسية (ر.س)',
+            planPeriodArLabel: 'نص المدة (عربي)',
+            planPeriodEnLabel: 'نص المدة (إنجليزي)',
+            planDiscountTypeLabel: 'الخصم المباشر',
+            discountNone: 'بدون خصم مباشر',
+            discountPercent: 'نسبة مئوية (%)',
+            discountFixed: 'مبلغ ثابت (ر.س)',
+            planDiscountValLabel: 'قيمة الخصم المباشر',
+            planDiscountBadgeArLabel: 'شارة الخصم (عربي — اختياري)',
+            planDiscountBadgeEnLabel: 'شارة الخصم (إنجليزي — اختياري)',
+            planFeaturesArLabel: 'مميزات الباقة بالعربي (سطر لكل ميزة)',
+            planFeaturesEnLabel: 'مميزات الباقة بالإنجليزي (سطر لكل ميزة)',
+            planPreviewLabel: 'السعر المعروض للعملاء:',
+            planSaveBtn: 'حفظ تعديلات الباقة',
+            planSaving: 'جارٍ الحفظ…',
+            planSavedOk: 'تم حفظ إعدادات الباقة وتحديث الصفحة الرئيسية.',
+            promoCardTitle: 'أكواد الخصم',
+            promoCardSub: 'أنشئ أكواد خصم بنسبة مئوية أو مبلغ ثابت وحدد عدد الاستخدامات أو تاريخ الانتهاء.',
+            promoCodeLabel: 'كود الخصم',
+            promoTypeLabel: 'نوع الخصم',
+            promoValueLabel: 'القيمة',
+            promoMaxUsesLabel: 'الحد الأقصى للاستخدام (اختياري)',
+            promoExpiryLabel: 'تاريخ الانتهاء (اختياري)',
+            promoCreateBtn: 'إضافة كود الخصم',
+            promoCreating: 'جارٍ الإضافة…',
+            promoEmpty: 'لا توجد أكواد خصم بعد.',
+            colCode: 'الكود',
+            colDiscount: 'الخصم',
+            colUsage: 'الاستخدام',
+            colExpiry: 'الانتهاء',
+            colStatus: 'الحالة',
+            colAction: 'إجراء',
+            promoActive: 'مفعّل',
+            promoDisabled: 'موقوف',
+            promoToggleOff: 'إيقاف',
+            promoToggleOn: 'تفعيل',
+            promoUnlimited: 'غير محدود',
+            promoNoExpiry: 'بدون انتهاء',
+            promoDeleteConfirm: 'هل تريد حذف كود الخصم {code}؟',
+            // Contacts
+            contactsTitle: 'الأرقام المسجلة',
+            contactsSub: 'اضغط على أي رقم لعرض مواعيده. تُضاف الأرقام هنا فقط عند الاشتراك من الموقع.',
+            contactsEmpty: 'لا توجد أسماء مسجلة بعد.',
+            contactsLoadErr: 'تعذر تحميل البيانات',
+            colPhone: 'الرقم',
+            colName: 'الاسم',
+            colSubPrice: 'الاشتراك',
+            colActiveAppts: 'النشطة',
+            colTotalAppts: 'الإجمالي',
+            colNextAppt: 'أقرب موعد',
+            deleteBtn: 'حذف',
+            deleteContactConfirm: 'هل تريد حذف {target} من القائمة وإيقاف تذكيراته؟',
+            // Logs page
+            logsTitle: 'سجل الأرقام',
+            logsSub: 'يسجّل جميع عمليات إضافة الأرقام وإلغائها فقط، مع توقيت كل عملية ومصدرها.',
+            logsStatTotal: 'إجمالي العمليات',
+            logsStatAdded: 'عمليات الإضافة',
+            logsStatRemoved: 'عمليات الإلغاء والحذف',
+            logsFilterAll: 'الكل',
+            logsFilterAdd: 'إضافة رقم',
+            logsFilterRemove: 'إلغاء / حذف رقم',
+            logsSearchPlaceholder: 'بحث بالرقم أو الاسم…',
+            logsRefresh: 'تحديث',
+            logsEmpty: 'لا توجد عمليات مسجلة بعد.',
+            logsColTime: 'التاريخ والوقت',
+            logsColAction: 'العملية',
+            logsColPhone: 'الرقم',
+            logsColName: 'الاسم',
+            logsColSource: 'المصدر',
+            logsColDetails: 'التفاصيل',
+            logActionAdd: 'إضافة رقم',
+            logActionRemove: 'إلغاء / حذف',
+            logSrcSubscribe: 'اشتراك من الموقع',
+            logSrcResubscribe: 'تحديث اشتراك من الموقع',
+            logSrcOtpUnsub: 'إلغاء ذاتي عبر OTP',
+            logSrcAdminDel: 'حذف من المشرف',
+            logSrcAdminClear: 'حذف جماعي من المشرف',
+            // Appointments
+            backToContacts: 'عودة لقائمة الأرقام',
+            apptsTitle: 'مواعيد +{phone}',
+            apptsCount: 'إجمالي {count} موعد',
+            apptsEmpty: 'لا مواعيد لهذا الرقم بعد',
+            apptsLoadErr: 'تعذر تحميل المواعيد',
+            statusActive: 'نشط',
+            statusPast: 'منقضٍ',
+            statusCancelled: 'ملغى',
+        },
+        en: {
+            brand: 'Mawaid',
+            langSwitch: 'عربي',
+            // Nav
+            navHome: 'Home',
+            navSubscribe: 'Subscribe',
+            navUnsubscribe: 'Unsubscribe',
+            navTerms: 'Terms & Policy',
+            navAdminLogin: 'Admin',
+            navDashboard: 'Dashboard',
+            navLogs: 'Logs',
+            navViewSite: 'View Site',
+            navLogout: 'Sign Out',
+            // Page titles
+            titleHome: 'Mawaid — WhatsApp Appointment Reminders',
+            titleTerms: 'Terms & Usage Policy — Mawaid',
+            titleLogin: 'Admin Sign In — Mawaid',
+            titleSetup: 'Admin Setup — Mawaid',
+            titleDashboard: 'Admin Dashboard — Mawaid',
+            titleLogs: 'Number Activity Logs — Mawaid',
+            titleAppointments: 'Appointments — Mawaid',
+            // Home
+            setupBannerTitle: 'First-time system setup',
+            setupBannerSub: 'Create your admin account to access the dashboard, manage subscribers, and configure pricing.',
+            setupBannerBtn: 'Create Admin Account',
+            heroEyebrow: 'Smart WhatsApp Reminder Service',
+            heroTitle: 'Stay ahead of every appointment, right inside WhatsApp',
+            heroDesc: 'Send your appointment as plain text, an image, or a PDF on WhatsApp. Mawaid records it automatically and reminds you the day before and on the morning of the event.',
+            heroCtaPrimary: 'Subscribe Now',
+            heroCtaSecondary: 'Read Terms',
+            heroMeta1: 'Natural Arabic & English parsing',
+            heroMeta2: 'Two automatic reminders',
+            heroMeta3: 'OTP-verified self unsubscribe',
+            previewHeader: 'Mawaid',
+            previewOnline: 'Online',
+            previewUserMsg: 'Meeting with Ofoq Co on 20/12 at 10:00 AM',
+            previewBotLine1: 'Appointment #14 saved',
+            previewBotLine2: 'Meeting with Ofoq Co',
+            previewBotLine3: 'Sun, Dec 20, 2026 — 10:00',
+            previewBotLine4: '11 Rajab 1448 AH',
+            previewBotLine5: 'Reminders: day before & morning of event',
+            sectionHowTitle: 'How it works',
+            sectionHowSub: 'Three straightforward steps to keep your schedule organized.',
+            feat1Title: 'Natural input, no rigid commands',
+            feat1Desc: 'Write naturally or forward an image or PDF — dates and times are extracted automatically.',
+            feat2Title: 'Timely reminders',
+            feat2Desc: 'Receive two WhatsApp reminders for every appointment: one day prior and the morning of the event.',
+            feat3Title: 'Gregorian & Hijri dates',
+            feat3Desc: 'Every confirmation displays both Gregorian and Hijri calendars clearly.',
+            sarCurrency: 'SAR',
+            promoLabel: 'Promo Code (optional)',
+            promoPlaceholder: 'Enter code e.g. SAVE20',
+            promoApply: 'Apply',
+            promoRemove: 'Remove',
+            priceOriginal: 'Base price',
+            priceDirectDiscount: 'Direct discount',
+            pricePromoDiscount: 'Promo code ({code})',
+            priceFinal: 'Final total',
+            subFormTitle: 'Register your number',
+            subNameLabel: 'Full Name',
+            subNamePlaceholder: 'Enter your full name',
+            subPhoneLabel: 'WhatsApp Phone Number',
+            subPhonePlaceholder: '9665XXXXXXXX or 05XXXXXXXX',
+            agreeTermsPrefix: 'I have read and agree to the',
+            agreeTermsLink: 'Terms & Usage Policy',
+            agreeTermsSuffix: 'and accept full responsibility for the submitted phone number.',
+            subBtn: 'Confirm Subscription',
+            subLoading: 'Subscribing…',
+            subNote: 'Your name and number are added directly to the platform subscriber list.',
+            subOkNew: 'Subscription registered successfully',
+            subOkUpdated: 'Subscription updated successfully',
+            subOkDetailPrice: '{name} (+{phone}) has been added to the subscriber list at {price} SAR.',
+            // Unsubscribe
+            unsubTitle: 'Unsubscribe',
+            unsubDesc: 'To verify ownership of the number, we send a 6-digit verification code to your WhatsApp before removing you and stopping reminders.',
+            unsubPhoneLabel: 'Registered WhatsApp Number',
+            unsubSendBtn: 'Send Verification Code via WhatsApp',
+            unsubSending: 'Sending code…',
+            unsubOtpLabel: 'Verification Code (6 digits)',
+            unsubConfirmBtn: 'Confirm Unsubscribe',
+            unsubConfirming: 'Verifying…',
+            unsubResend: 'Resend Code',
+            unsubResendIn: 'Resend in {sec}s',
+            unsubChangePhone: 'Change Number',
+            unsubSentMsg: 'A 6-digit verification code was sent to WhatsApp +{phone} (valid for 5 minutes).',
+            unsubResentMsg: 'A new verification code was sent to WhatsApp +{phone} (valid for 5 minutes).',
+            unsubOkTitle: 'You have been unsubscribed',
+            unsubOkDetail: '+{phone} has been removed from the subscriber list and upcoming reminders were cancelled.',
+            footerHome: 'Mawaid — WhatsApp Appointment Reminders',
+            footerAdmin: 'Mawaid — Admin Console',
+            // Terms page
+            termsHeading: 'Terms & Usage Policy',
+            termsUpdated: 'Last updated: 2026 — These terms take effect immediately upon using the website or subscribing.',
+            termsBackHome: 'Back to Home',
+            // Login & Setup
+            loginTitle: 'Admin Sign In',
+            loginSub: 'Manage WhatsApp connection, subscription plans, subscribers, and logs.',
+            usernameLabel: 'Username',
+            passwordLabel: 'Password',
+            confirmPasswordLabel: 'Confirm Password',
+            loginBtn: 'Sign In',
+            setupTitle: 'Admin Account Setup',
+            setupSub: 'First-time setup — create your admin username and password.',
+            setupBtn: 'Create Account & Continue',
+            // Dashboard
+            welcomeOwner: '{owner}',
+            waTitle: 'Platform WhatsApp Connection',
+            waSub: 'Admin only — customers message this linked number directly and never connect their own phones to the site.',
+            waChecking: 'Checking status…',
+            waMetaNotice: 'Sending is configured via official Meta WhatsApp Cloud API. You can still manage the WhatsApp Web session below if needed.',
+            waConnected: 'Connected',
+            waWaitingQr: 'Awaiting QR Scan',
+            waWaitingPair: 'Awaiting Pairing Code',
+            waAuthed: 'Authenticated',
+            waLoading: 'Loading…',
+            waLoadingPct: 'Loading ({pct}%)',
+            waError: 'Connection Error',
+            waDisconnected: 'Disconnected',
+            waInitializing: 'Initializing…',
+            waDefaultName: 'Platform WhatsApp Account',
+            waConnectedSince: 'Connected since: {time}',
+            waActiveSession: 'Active session',
+            waCopyPhone: 'Copy Number',
+            waCopied: 'Copied',
+            waCopyManual: 'Copy manually',
+            waLogoutBtn: 'Disconnect / Switch Number',
+            waLogoutBusy: 'Disconnecting…',
+            waLogoutConfirm: 'Disconnect the current WhatsApp account? The bot will pause until you link another number.',
+            waTabQr: 'Scan QR Code',
+            waTabPair: 'Link by Phone Number (Pairing Code)',
+            waQrStep1: 'Open <strong>WhatsApp</strong> on the platform phone.',
+            waQrStep2: 'Go to <strong>Settings</strong> → <strong>Linked Devices</strong> → <strong>Link a Device</strong>.',
+            waQrStep3: 'Point the camera at the QR code shown here.',
+            waQrAuto: 'QR code refreshes automatically every ~20 seconds.',
+            waQrUpdated: 'Last updated: {time}',
+            waQrPreparing: 'Preparing QR code… this may take 10–20 seconds.',
+            waQrSyncing: 'Authenticated — syncing chats ({pct}%)…',
+            waQrActivating: 'Authenticated — activating bot…',
+            waQrFailed: 'Failed to generate QR — click "Refresh QR" to retry.',
+            waRefreshBtn: 'Refresh QR / Reconnect',
+            waRefreshing: 'Refreshing…',
+            waPairIntro: 'Alternative to camera scan: enter the platform WhatsApp phone number in international format (or 05XXXXXXXX) to generate an 8-character pairing code.',
+            waPairBtn: 'Generate Pairing Code',
+            waPairBusy: 'Generating…',
+            waPairWait: 'Wait a few seconds for initialization to finish before requesting a pairing code.',
+            waPairTarget: 'Enter this code in WhatsApp on',
+            waPairCopy: 'Copy Code',
+            waPairBack: 'Back to QR Code',
+            waPairStep1: 'Open <strong>WhatsApp</strong> on the phone number you entered (a link prompt may appear directly).',
+            waPairStep2: 'Or open <strong>Linked Devices</strong> → <strong>Link a Device</strong> → <strong>Link with phone number instead</strong>.',
+            waPairStep3: 'Enter the 8-character code to complete linking.',
+            // Plan & Promos
+            planCardTitle: 'Subscription Plan & Direct Discount',
+            planCardSub: 'Update plan pricing, features, or set a direct discount reflected immediately on the homepage.',
+            planNameArLabel: 'Plan Title (Arabic)',
+            planNameEnLabel: 'Plan Title (English)',
+            planBasePriceLabel: 'Base Price (SAR)',
+            planPeriodArLabel: 'Billing Period (Arabic)',
+            planPeriodEnLabel: 'Billing Period (English)',
+            planDiscountTypeLabel: 'Direct Discount',
+            discountNone: 'No direct discount',
+            discountPercent: 'Percentage (%)',
+            discountFixed: 'Fixed amount (SAR)',
+            planDiscountValLabel: 'Direct Discount Value',
+            planDiscountBadgeArLabel: 'Discount Badge (Arabic — optional)',
+            planDiscountBadgeEnLabel: 'Discount Badge (English — optional)',
+            planFeaturesArLabel: 'Features in Arabic (one per line)',
+            planFeaturesEnLabel: 'Features in English (one per line)',
+            planPreviewLabel: 'Price shown to customers:',
+            planSaveBtn: 'Save Plan Changes',
+            planSaving: 'Saving…',
+            planSavedOk: 'Plan settings saved and homepage updated.',
+            promoCardTitle: 'Promo Codes',
+            promoCardSub: 'Create percentage or fixed promo codes with optional usage caps and expiry dates.',
+            promoCodeLabel: 'Promo Code',
+            promoTypeLabel: 'Discount Type',
+            promoValueLabel: 'Value',
+            promoMaxUsesLabel: 'Max Uses (optional)',
+            promoExpiryLabel: 'Expiry Date (optional)',
+            promoCreateBtn: 'Add Promo Code',
+            promoCreating: 'Adding…',
+            promoEmpty: 'No promo codes yet.',
+            colCode: 'Code',
+            colDiscount: 'Discount',
+            colUsage: 'Usage',
+            colExpiry: 'Expires',
+            colStatus: 'Status',
+            colAction: 'Action',
+            promoActive: 'Active',
+            promoDisabled: 'Disabled',
+            promoToggleOff: 'Disable',
+            promoToggleOn: 'Enable',
+            promoUnlimited: 'Unlimited',
+            promoNoExpiry: 'No expiry',
+            promoDeleteConfirm: 'Delete promo code {code}?',
+            // Contacts
+            contactsTitle: 'Registered Subscribers',
+            contactsSub: 'Click any row to view appointments. Numbers appear here only when subscribed via the site.',
+            contactsEmpty: 'No subscribers yet.',
+            contactsLoadErr: 'Failed to load data',
+            colPhone: 'Phone',
+            colName: 'Name',
+            colSubPrice: 'Plan',
+            colActiveAppts: 'Active',
+            colTotalAppts: 'Total',
+            colNextAppt: 'Next Appointment',
+            deleteBtn: 'Delete',
+            deleteContactConfirm: 'Remove {target} and cancel their upcoming reminders?',
+            // Logs page
+            logsTitle: 'Number Activity Logs',
+            logsSub: 'Records all number additions and cancellations only, including timestamp and source.',
+            logsStatTotal: 'Total Events',
+            logsStatAdded: 'Numbers Added',
+            logsStatRemoved: 'Cancelled / Removed',
+            logsFilterAll: 'All',
+            logsFilterAdd: 'Added',
+            logsFilterRemove: 'Cancelled / Removed',
+            logsSearchPlaceholder: 'Search by phone or name…',
+            logsRefresh: 'Refresh',
+            logsEmpty: 'No number events recorded yet.',
+            logsColTime: 'Date & Time',
+            logsColAction: 'Event',
+            logsColPhone: 'Phone',
+            logsColName: 'Name',
+            logsColSource: 'Source',
+            logsColDetails: 'Details',
+            logActionAdd: 'Added',
+            logActionRemove: 'Removed',
+            logSrcSubscribe: 'Website subscription',
+            logSrcResubscribe: 'Website re-subscription',
+            logSrcOtpUnsub: 'Self unsubscribe (OTP)',
+            logSrcAdminDel: 'Admin removal',
+            logSrcAdminClear: 'Admin bulk clear',
+            // Appointments
+            backToContacts: 'Back to Subscribers',
+            apptsTitle: 'Appointments for +{phone}',
+            apptsCount: '{count} total appointment(s)',
+            apptsEmpty: 'No appointments for this number yet',
+            apptsLoadErr: 'Failed to load appointments',
+            statusActive: 'Active',
+            statusPast: 'Past',
+            statusCancelled: 'Cancelled',
+        },
+    };
+
+    const listeners = [];
+
+    function getLang() {
+        try {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (saved === 'en' || saved === 'ar') return saved;
+        } catch {}
+        return 'ar';
+    }
+
+    function t(key, vars) {
+        const lang = getLang();
+        let str = (DICT[lang] && DICT[lang][key]) || (DICT.ar && DICT.ar[key]) || key;
+        if (vars) {
+            for (const [k, v] of Object.entries(vars)) {
+                str = str.split('{' + k + '}').join(String(v));
+            }
+        }
+        return str;
+    }
+
+    function pick(arText, enText) {
+        return getLang() === 'en' ? (enText || arText || '') : (arText || enText || '');
+    }
+
+    function applyDOM() {
+        const lang = getLang();
+        document.documentElement.lang = lang;
+        document.documentElement.dir = lang === 'en' ? 'ltr' : 'rtl';
+
+        const titleKey = document.documentElement.getAttribute('data-title-key');
+        if (titleKey) document.title = t(titleKey);
+
+        for (const el of document.querySelectorAll('[data-i18n]')) {
+            const key = el.getAttribute('data-i18n');
+            if (key) el.textContent = t(key);
+        }
+        for (const el of document.querySelectorAll('[data-i18n-html]')) {
+            const key = el.getAttribute('data-i18n-html');
+            if (key) el.innerHTML = t(key);
+        }
+        for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
+            const key = el.getAttribute('data-i18n-placeholder');
+            if (key) el.setAttribute('placeholder', t(key));
+        }
+        for (const el of document.querySelectorAll('.lang-toggle')) {
+            el.textContent = t('langSwitch');
+        }
+        for (const el of document.querySelectorAll('[data-lang-block]')) {
+            el.style.display = el.getAttribute('data-lang-block') === lang ? 'block' : 'none';
+        }
+    }
+
+    function setLang(lang) {
+        const next = lang === 'en' ? 'en' : 'ar';
+        try { localStorage.setItem(STORAGE_KEY, next); } catch {}
+        applyDOM();
+        for (const fn of listeners) {
+            try { fn(next); } catch {}
+        }
+    }
+
+    function toggleLang() {
+        setLang(getLang() === 'ar' ? 'en' : 'ar');
+    }
+
+    function onChange(fn) {
+        if (typeof fn === 'function') listeners.push(fn);
+    }
+
+    function init() {
+        applyDOM();
+        for (const btn of document.querySelectorAll('.lang-toggle')) {
+            btn.addEventListener('click', toggleLang);
+        }
+    }
+
+    window.MawaidI18n = { getLang, setLang, toggleLang, t, pick, applyDOM, onChange, init };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
+})();

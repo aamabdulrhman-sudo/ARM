@@ -1,24 +1,43 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-title-key="titleLogin">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>دخول المشرف — مawaid</title>
+    <title>دخول المشرف — مواعيد</title>
     <link rel="stylesheet" href="/style.css">
+    <script src="/i18n.js"></script>
 </head>
 <body>
-    <div class="card auth-card">
-        <div class="logo">📅</div>
-        <h1>مawaid</h1>
-        <div class="sub">دخول المشرف — إدارة الأرقام والمواعيد</div>
-        <form method="POST" action="/login">
-            <label for="username">اسم المستخدم</label>
-            <input type="text" id="username" name="username" required autocomplete="username">
-            <label for="password">كلمة المرور</label>
-            <input type="password" id="password" name="password" required autocomplete="current-password">
-            <div class="error-box" id="errorBox" style="display:none"></div>
-            <button class="btn" type="submit">تسجيل الدخول</button>
-        </form>
+    <div class="auth-wrap">
+        <header class="topbar">
+            <div class="topbar-inner">
+                <a class="brand" href="/">
+                    <span class="brand-mark">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg>
+                    </span>
+                    <span data-i18n="brand">مواعيد</span>
+                </a>
+                <nav>
+                    <a href="/" data-i18n="navHome">الرئيسية</a>
+                    <button type="button" class="lang-toggle">EN</button>
+                </nav>
+            </div>
+        </header>
+
+        <main class="container" style="flex:1; display:flex; align-items:center;">
+            <div class="card auth-card">
+                <h1 style="margin-top:0" data-i18n="loginTitle">دخول المشرف</h1>
+                <p class="muted" style="margin:0 0 18px;" data-i18n="loginSub">إدارة ربط واتساب، باقة الاشتراك، المشتركين، والسجلات.</p>
+                <form method="POST" action="/login">
+                    <label for="username" data-i18n="usernameLabel">اسم المستخدم</label>
+                    <input type="text" id="username" name="username" required autocomplete="username">
+                    <label for="password" data-i18n="passwordLabel">كلمة المرور</label>
+                    <input type="password" id="password" name="password" required autocomplete="current-password">
+                    <div class="error-box" id="errorBox" style="display:none"></div>
+                    <button class="btn" type="submit" data-i18n="loginBtn">تسجيل الدخول</button>
+                </form>
+            </div>
+        </main>
     </div>
     <script>
         const params = new URLSearchParams(location.search);
