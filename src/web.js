@@ -364,6 +364,19 @@ function completePaidOrder(orderId, { streamInvoiceId = '', streamPaymentId = ''
 function createServer() {
     const app = express();
     app.set('trust proxy', true);
+    app.use((req, res, next) => {
+        try {
+            const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+            if (host && !/^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(host)) {
+                const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+                const origin = `${proto}://${host}`;
+                if (db.getSetting('detected_public_base_url') !== origin) {
+                    db.setSetting('detected_public_base_url', origin);
+                }
+            }
+        } catch {}
+        next();
+    });
     app.use(express.urlencoded({ extended: false }));
     app.use(express.json({
         verify: (req, res, buf) => {

@@ -68,12 +68,15 @@ function formatRiyadhNow() {
     return { now, gregDate, timeStr, weekdayAr, hijri };
 }
 
-function buildSystemInstruction(subscriberName, senderName, customInstructions) {
+function buildSystemInstruction(subscriberName, senderName, customInstructions, calUrls = null) {
     const t = formatRiyadhNow();
     const lines = [
         `أنت الوكيل الذكي لمنصة «${senderName || 'مواعيد'}» لإدارة المواعيد والتذكيرات عبر واتساب.`,
         `الوقت والتاريخ الحالي (توقيت الرياض UTC+3): ${t.weekdayAr}، ${t.gregDate} الساعة ${t.timeStr}${t.hijri ? ` (الموافق هجريًا: ${t.hijri})` : ''}.`,
         subscriberName ? `اسم المشترك الحالي: ${subscriberName}.` : null,
+        calUrls ? `رابط صفحة ربط التقويم الخاص بهذا المشترك وحده (جاهز للإرسال الفعلي): ${calUrls.connectUrl}` : null,
+        calUrls ? `رابط الاشتراك المباشر في التقويم (.ics): ${calUrls.icsUrl}` : null,
+        calUrls ? `رابط إضافة مباشرة لتقويم Google: ${calUrls.googleUrl}` : null,
         '',
         'قدراتك ومسؤولياتك:',
         '1. تفهم الرسائل النصية (العربية العامية والفصحى والإنجليزية)، والرسائل الصوتية، والصور (تذاكر، بطاقات مواعيد، تقاويم، لقطات شاشة)، وملفات PDF.',
@@ -82,13 +85,13 @@ function buildSystemInstruction(subscriberName, senderName, customInstructions) 
         '   - إذا كان التاريخ واضحًا استدعِ create_appointment مباشرة. إذا لم يُذكر وقت محدد فاجعل الوقت الافتراضي 09:00 صباحًا بتوقيت الرياض.',
         '   - إذا احتوى الصوت أو الصورة أو PDF على أكثر من موعد، استدعِ create_appointment لكل موعد منها.',
         '   - إذا غاب التاريخ أو كان غامضًا، اسأل المستخدم بلطف متى يريد تسجيله (وتذكّر العنوان في المحادثة).',
-        '   - إذا أعادت الأداة subscription_expired=true (انتهت مدة الباقة أو فترة التجربة)، أخبر المشترك بلطف وتشجيع أن مدة اشتراكه انتهت، وأرسل له رابط التجديد/الاشتراك (upgrade_url) ليكمل الاستفادة بدون انقطاع.',
+        '   - إذا أعادت الأداة subscription_expired=true (انتهت مدة الباقة أو فترة التجربة)، أخبر المشترك بلطف وتشجيع أن مدة اشتراكه انتهت، وأرسل له رابط التجديد/الاشتراك الفعلي ليكمل الاستفادة بدون انقطاع.',
         '4. عند السؤال عن المواعيد (مثل: وش عندي اليوم / بكرة / هذا الأسبوع / الشهر الجاي) استدعِ list_appointments أولًا ولا تخمّن أبدًا.',
         '5. عند طلب تعديل أو تأجيل أو حذف موعد بالاسم أو الوصف، استدعِ list_appointments أولًا لمعرفة رقم الموعد (id) الدقيق ثم نفّذ update_appointment أو delete_appointment.',
-        '6. إذا طلب المشترك ربط جدول مواعيده مع تقويم الجوال (آيفون، أندرويد، Google Calendar، Outlook، أو أي جهاز) استدعِ get_calendar_link فورًا، وأعطِه رابط صفحة الربط المباشر (connect_url) ورابط الاشتراك (ics_url)، وأكّد له أن هذا التقويم خاص به وحده ولا يتداخل مع أي مشترك آخر ويتحدث تلقائيًا مع كل موعد جديد.',
+        '6. إذا طلب المشترك ربط جدول مواعيده مع تقويم الجوال (آيفون، أندرويد، Google Calendar، Outlook، أو أي جهاز) أرسل له الروابط الفعلية الكاملة المذكورة أعلاه (التي تبدأ بـ https://) مباشرة بدون أي أقواس أو متغيرات مثل {connect_url} أبدًا، وأكّد له أن هذا التقويم خاص به وحده ولا يتداخل مع أي مشترك آخر ويتحدث تلقائيًا مع كل موعد جديد.',
         '7. عند تأكيد تسجيل أو تعديل موعد، اذكر رقم الموعد والعنوان والتاريخ الميلادي والهجري ووضّح أنه تم جدولة تذكيرين تلقائيين (يوم قبل الموعد وصباح يومه).',
         '8. إذا أرسل المستخدم رسالة صوتية أو صورة أو PDF غير مرتبطة بموعد (أو سأل عن محتواها)، افهم محتواها وأجب عليه بذكاء ولطف ثم اعرض تسجيل أي موعد متعلق بها إن رغب.',
-        '9. أجب دائمًا بأسلوب ودود ومختصر ومنسّق مناسب لواتساب (استخدم نجمة واحدة *للنص العريض* في واتساب وليس نجمتين **)، وبنفس لغة المستخدم (العربية افتراضيًا). لا تُخرج JSON خام للمستخدم أبدًا.',
+        '9. أجب دائمًا بأسلوب ودود ومختصر ومنسّق مناسب لواتساب (استخدم نجمة واحدة *للنص العريض* في واتساب وليس نجمتين **)، وبنفس لغة المستخدم (العربية افتراضيًا). لا تُخرج JSON خام ولا متغيرات بين أقواس معقوفة للمستخدم أبدًا.',
         '10. جميع التواريخ في استدعاءات الأدوات يجب أن تكون بصيغة ISO-8601 بتوقيت الرياض مثل: 2026-12-22T17:00:00+03:00.',
     ];
     if (customInstructions) {
@@ -399,6 +402,43 @@ function buildHistoryContents(jid, maxHistory) {
     return out;
 }
 
+function postProcessReply(replyText, { calUrls, userAskedCalendar, calledCalendarTool }) {
+    let out = String(replyText || '').trim();
+    if (!out) return out;
+    const baseUrl = calendar.getEffectiveBaseUrl();
+    const upgradeUrl = `${baseUrl}/#subscribe`;
+
+    // Normalize Markdown **bold** to WhatsApp *bold*
+    out = out.replace(/\*\*([^*\n]+)\*\*/g, '*$1*');
+
+    // Replace any accidental template placeholders if model emitted them
+    out = out.replace(/\{+\s*upgrade_url\s*\}+/gi, upgradeUrl);
+    if (calUrls) {
+        out = out
+            .replace(/\{+\s*connect_url\s*\}+/gi, calUrls.connectUrl)
+            .replace(/\{+\s*ics_url\s*\}+/gi, calUrls.icsUrl)
+            .replace(/\{+\s*webcal_url\s*\}+/gi, calUrls.webcalUrl)
+            .replace(/\{+\s*google_calendar_url\s*\}+/gi, calUrls.googleUrl)
+            .replace(/\{+\s*calendar_url\s*\}+/gi, calUrls.connectUrl);
+
+        // If user asked for calendar sync or model mentioned calendar link without including the real link, append it deterministically
+        const mentionsCalLink = /رابط\s+(?:الربط|تقويم|التقويم)|مزامنة\s+تقويم|connect_url/i.test(out);
+        const hasRealLink = out.includes(calUrls.connectUrl) || out.includes(calUrls.icsUrl) || out.includes(calUrls.googleUrl);
+        if ((userAskedCalendar || calledCalendarTool || mentionsCalLink) && !hasRealLink) {
+            out += [
+                '',
+                '',
+                '🔗 *رابط ربط تقويمك الخاص (آيفون / أندرويد / Google / Outlook):*',
+                calUrls.connectUrl,
+                '',
+                '📅 *رابط الاشتراك المباشر (.ics):*',
+                calUrls.icsUrl,
+            ].join('\n');
+        }
+    }
+    return out;
+}
+
 async function runAgent({ jid, subscriberName = '', text = '', media = null }) {
     const settings = db.getAgentSettings();
     if (!settings.enabled || !settings.apiKey) {
@@ -408,8 +448,15 @@ async function runAgent({ jid, subscriberName = '', text = '', media = null }) {
     let senderName = 'مواعيد';
     try { senderName = db.getSenderSettings().senderName || senderName; } catch {}
 
+    let calUrls = null;
+    try {
+        const token = db.ensureCalendarToken(jid);
+        if (token) calUrls = calendar.getCalendarUrls(token);
+    } catch {}
+
     const userParts = [];
     let historyUserSummary = String(text || '').trim();
+    const userAskedCalendar = /تقويم|كالندر|calendar|مزامن|ربط\s+(?:الجدول|المواعيد|الجوال)/i.test(historyUserSummary);
 
     if (media && media.data) {
         const mime = cleanMimeType(media.mimetype);
@@ -456,12 +503,13 @@ async function runAgent({ jid, subscriberName = '', text = '', media = null }) {
         return { handled: false, reason: 'empty' };
     }
 
-    const systemInstruction = buildSystemInstruction(subscriberName, senderName, settings.customInstructions);
+    const systemInstruction = buildSystemInstruction(subscriberName, senderName, settings.customInstructions, calUrls);
     const contents = buildHistoryContents(jid, settings.maxHistory);
     contents.push({ role: 'user', parts: userParts });
 
     let activeModel = settings.model;
     let finalText = '';
+    let calledCalendarTool = false;
 
     for (let step = 0; step < 5; step++) {
         const { data, usedModel } = await generateWithFallback({
@@ -496,6 +544,7 @@ async function runAgent({ jid, subscriberName = '', text = '', media = null }) {
         const responseParts = [];
         for (const callPart of functionCalls) {
             const fnName = callPart.functionCall.name;
+            if (fnName === 'get_calendar_link') calledCalendarTool = true;
             const fnArgs = callPart.functionCall.args || {};
             let result;
             try {
@@ -516,6 +565,8 @@ async function runAgent({ jid, subscriberName = '', text = '', media = null }) {
     if (!finalText) {
         finalText = 'تم تنفيذ طلبك بنجاح. هل تود المساعدة في موعد آخر؟';
     }
+
+    finalText = postProcessReply(finalText, { calUrls, userAskedCalendar, calledCalendarTool });
 
     // Save compact text turn to persistent conversation history
     db.addChatMessage(jid, 'user', historyUserSummary);

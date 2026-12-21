@@ -49,6 +49,13 @@ function getEffectiveBaseUrl(req = null) {
         const host = String(req.headers['x-forwarded-host'] || req.get('host') || `localhost:${config.port}`).split(',')[0].trim();
         return `${proto}://${host}`;
     }
+    try {
+        const detected = db.getSetting('detected_public_base_url');
+        if (detected && /^https?:\/\//i.test(detected)) {
+            return detected.replace(/\/+$/, '');
+        }
+    } catch {
+    }
     return `http://localhost:${config.port}`;
 }
 
