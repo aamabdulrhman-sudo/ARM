@@ -468,9 +468,42 @@ function createServer() {
             return res.status(404).type('text/plain; charset=utf-8').send('التقويم غير موجود أو تم إلغاء الاشتراك');
         }
         const rows = db.listActive(contact.jid);
-        const ics = calendar.buildIcsForContact(contact, rows);
+        const isDownload = req.query.download === '1' || req.query.download === 'true';
+        const ics = calendar.buildIcsForContact(contact, rows, { ensureNonEmpty: isDownload });
         res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
-        res.setHeader('Content-Disposition', 'inline; filename="mawaid-calendar.ics"');
+        res.setHeader('Content-Disposition', isDownload
+            ? 'attachment; filename="mawaid-calendar.ics"'
+            : 'inline; filename="mawaid-calendar.ics"');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.send(ics);
+    });
+
+    app.get('/cal/:token/download.ics', (req, res) => {
+        const contact = db.getContactByCalendarToken(req.params.token);
+        if (!contact) {
+            return res.status(404).type('text/plain; charset=utf-8').send('التقويم غير موجود أو تم إلغاء الاشتراك');
+        }
+        const rows = db.listActive(contact.jid);
+        const ics = calendar.buildIcsForContact(contact, rows, { ensureNonEmpty: true });
+        res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="mawaid-calendar.ics"');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.send(ics);
+    });
+
+    app.get('/cal/:token/event/:eventId.ics', (req, res) => {
+        const contact = db.getContactByCalendarToken(req.params.token);
+        if (!contact) {
+            return res.status(404).type('text/plain; charset=utf-8').send('التقويم غير موجود أو تم إلغاء الاشتراك');
+        }
+        const eventId = parseInt(req.params.eventId, 10);
+        const appt = Number.isFinite(eventId) ? db.getById(eventId) : null;
+        if (!appt || appt.chat_jid !== contact.jid || appt.status !== 'active') {
+            return res.status(404).type('text/plain; charset=utf-8').send('الموعد غير موجود');
+        }
+        const ics = calendar.buildIcsForContact(contact, [appt]);
+        res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="mawaid-event-${appt.id}.ics"`);
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.send(ics);
     });
@@ -483,7 +516,7 @@ function createServer() {
         const rows = db.listActive(contact.jid);
         const urls = calendar.getCalendarUrls(contact.calendar_token, req);
         res.setHeader('Cache-Control', 'no-store');
-        res.type('text/html; charset=utf-8').send(calendar.renderConnectPage(contact, urls, rows.length));
+        res.type('text/html; charset=utf-8').send(calendar.renderConnectPage(contact, urls, rows));
     });
 
     app.post('/api/subscribe', (req, res) => {

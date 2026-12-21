@@ -74,9 +74,9 @@ function buildSystemInstruction(subscriberName, senderName, customInstructions, 
         `أنت الوكيل الذكي لمنصة «${senderName || 'مواعيد'}» لإدارة المواعيد والتذكيرات عبر واتساب.`,
         `الوقت والتاريخ الحالي (توقيت الرياض UTC+3): ${t.weekdayAr}، ${t.gregDate} الساعة ${t.timeStr}${t.hijri ? ` (الموافق هجريًا: ${t.hijri})` : ''}.`,
         subscriberName ? `اسم المشترك الحالي: ${subscriberName}.` : null,
-        calUrls ? `رابط صفحة ربط التقويم الخاص بهذا المشترك وحده (جاهز للإرسال الفعلي): ${calUrls.connectUrl}` : null,
-        calUrls ? `رابط الاشتراك المباشر في التقويم (.ics): ${calUrls.icsUrl}` : null,
-        calUrls ? `رابط إضافة مباشرة لتقويم Google: ${calUrls.googleUrl}` : null,
+        calUrls ? `رابط صفحة ربط التقويم الخاص بهذا المشترك وحده (أفضل خيار لآيفون وأندرويد وهونر وGoogle وOutlook): ${calUrls.connectUrl}` : null,
+        calUrls ? `رابط تنزيل ملف التقويم المباشر (.ics) المتوافق مع هونر وأندرويد وجميع التقويمات: ${calUrls.downloadUrl}` : null,
+        calUrls ? `رابط الاشتراك التلقائي (.ics): ${calUrls.icsUrl}` : null,
         '',
         'قدراتك ومسؤولياتك:',
         '1. تفهم الرسائل النصية (العربية العامية والفصحى والإنجليزية)، والرسائل الصوتية، والصور (تذاكر، بطاقات مواعيد، تقاويم، لقطات شاشة)، وملفات PDF.',
@@ -302,10 +302,10 @@ function executeTool(jid, name, args = {}) {
             ok: true,
             private_to_subscriber_only: true,
             connect_url: urls.connectUrl,
+            download_url: urls.downloadUrl,
             ics_url: urls.icsUrl,
             webcal_url: urls.webcalUrl,
-            google_calendar_url: urls.googleUrl,
-            instructions: 'افتح رابط connect_url لاختيار نوع جهازك (آيفون/Mac، أندرويد/Google Calendar، أو Outlook) بضغطة واحدة. يتحدّث التقويم تلقائيًا ولا يتداخل مع أي مشترك آخر.',
+            instructions: 'افتح connect_url لتنزيل ملف .ics المتوافق مع أندرويد وهونر وسامسونج وآيفون، أو لإضافة كل موعد بضغطة واحدة لتقويم Google، أو للاشتراك التلقائي.',
         };
     }
 
@@ -416,23 +416,24 @@ function postProcessReply(replyText, { calUrls, userAskedCalendar, calledCalenda
     if (calUrls) {
         out = out
             .replace(/\{+\s*connect_url\s*\}+/gi, calUrls.connectUrl)
+            .replace(/\{+\s*download_url\s*\}+/gi, calUrls.downloadUrl)
             .replace(/\{+\s*ics_url\s*\}+/gi, calUrls.icsUrl)
             .replace(/\{+\s*webcal_url\s*\}+/gi, calUrls.webcalUrl)
-            .replace(/\{+\s*google_calendar_url\s*\}+/gi, calUrls.googleUrl)
+            .replace(/\{+\s*google_calendar_url\s*\}+/gi, calUrls.connectUrl)
             .replace(/\{+\s*calendar_url\s*\}+/gi, calUrls.connectUrl);
 
         // If user asked for calendar sync or model mentioned calendar link without including the real link, append it deterministically
         const mentionsCalLink = /رابط\s+(?:الربط|تقويم|التقويم)|مزامنة\s+تقويم|connect_url/i.test(out);
-        const hasRealLink = out.includes(calUrls.connectUrl) || out.includes(calUrls.icsUrl) || out.includes(calUrls.googleUrl);
+        const hasRealLink = out.includes(calUrls.connectUrl) || out.includes(calUrls.downloadUrl) || out.includes(calUrls.icsUrl);
         if ((userAskedCalendar || calledCalendarTool || mentionsCalLink) && !hasRealLink) {
             out += [
                 '',
                 '',
-                '🔗 *رابط ربط تقويمك الخاص (آيفون / أندرويد / Google / Outlook):*',
+                '🔗 *صفحة ربط تقويمك الخاص (هونر / أندرويد / آيفون / Google / Outlook):*',
                 calUrls.connectUrl,
                 '',
-                '📅 *رابط الاشتراك المباشر (.ics):*',
-                calUrls.icsUrl,
+                '📥 *تنزيل ملف التقويم المباشر (.ics):*',
+                calUrls.downloadUrl,
             ].join('\n');
         }
     }
