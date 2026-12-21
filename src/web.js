@@ -463,6 +463,10 @@ function createServer() {
         res.sendFile(path.join(PUBLIC_DIR, 'terms.html'), { dotfiles: 'allow' });
     });
 
+    app.get('/privacy', (req, res) => {
+        res.sendFile(path.join(PUBLIC_DIR, 'privacy.html'), { dotfiles: 'allow' });
+    });
+
     app.get('/cal/:token.ics', (req, res) => {
         const contact = db.getContactByCalendarToken(req.params.token);
         if (!contact) {
