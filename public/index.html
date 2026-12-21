@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>مواعيد — إدارة وتذكير المواعيد عبر واتساب</title>
-    <link rel="stylesheet" href="/style.css?v=20261221c">
-    <script src="/i18n.js?v=20261221c"></script>
+    <link rel="stylesheet" href="/style.css?v=20261221d">
+    <script src="/i18n.js?v=20261221d"></script>
 </head>
 <body>
     <header class="topbar">
@@ -121,31 +121,85 @@
 
         <!-- Subscription -->
         <section class="card" id="subscribe">
-            <div class="plan-split">
-                <div class="plan-summary">
-                    <div class="discount-pill" id="directDiscountBadge" style="display:none"></div>
-                    <h2 id="planTitle">اشترك في الخدمة</h2>
+            <div style="margin-bottom:18px;">
+                <h2 style="margin:0 0 6px; font-size:23px;" data-i18n="subSectionTitle">اختر الباقة المناسبة لك — وابدأ خلال دقيقة</h2>
+                <p class="muted" style="margin:0;" data-i18n="subSectionSub">جرّب مجانًا بدون بطاقة بنكية، أو انطلق مباشرة مع الباقة الاحترافية غير المحدودة وارتَح طوال الشهر.</p>
+            </div>
+
+            <div class="psych-hook-strip">
+                <div class="psych-hook">
+                    <strong data-i18n="psychHook1Title">وفّر وقتك وهدّئ بالك</strong>
+                    <span data-i18n="psychHook1Desc">تخلّص من عناء الحفظ والتشتت — كل التزاماتك في مكان واحد مألوف هو واتساب.</span>
+                </div>
+                <div class="psych-hook">
+                    <strong data-i18n="psychHook2Title">موعد واحد فائت يكلف أكثر من اشتراك عام</strong>
+                    <span data-i18n="psychHook2Desc">تكلفة الاشتراك أقل من ريال في اليوم وتحميك من فوات مقابلة أو رحلة أو موعد مهم.</span>
+                </div>
+                <div class="psych-hook">
+                    <strong data-i18n="psychHook3Title">تقويمك الخاص معك في كل جهاز</strong>
+                    <span data-i18n="psychHook3Desc">بمجرد ما تطلب من الوكيل «اربط تقويمي» يرسل لك رابطك الخاص فورًا.</span>
+                </div>
+            </div>
+
+            <div class="tier-cards" id="tierCards">
+                <!-- الباقة الاحترافية -->
+                <div class="tier-card featured selected" id="tierProCard" role="button" tabindex="0">
+                    <div class="tier-pills">
+                        <span class="tier-badge" data-i18n="tierProBadge">الأكثر اختيارًا — الأفضل قيمة</span>
+                        <span class="discount-pill" id="directDiscountBadge" style="display:none; margin:0;"></span>
+                    </div>
+                    <h3 id="planTitle">الباقة الاحترافية — راحة بالك تبدأ هنا</h3>
+                    <p class="tier-tagline" data-i18n="subProTagline">استثمار بسيط يمنحك وكيلًا ذكيًا خاصًا في جيبك 24/7 — لا نسيان، لا توتر، ولا مواعيد ضائعة بعد اليوم.</p>
                     <div class="price-wrap">
                         <div class="amount" id="price">—</div>
                         <span class="price-old" id="priceOld" style="display:none"></span>
                     </div>
-                    <div class="per" id="planPeriod">ريال سعودي / شهريًا لكل رقم</div>
+                    <div class="per" id="planPeriod">ريال / شهريًا — أقل من ريال واحد في اليوم!</div>
                     <ul class="feature-list" id="planFeatures"></ul>
                     <div class="pay-methods-row" id="planPayMethods" style="display:none"></div>
+                    <div class="tier-select-btn">
+                        <button type="button" class="btn btn-sm" id="selectProBtn" style="width:100%;" data-i18n="tierSelectedBtn">الباقة المختارة ✓</button>
+                    </div>
                 </div>
 
-                <div>
-                    <h2 data-i18n="subFormTitle">سجّل بياناتك للاشتراك</h2>
-                    <p class="muted" style="margin:0 0 10px;" data-i18n="subNote">بعد إدخال بياناتك، نرسل رمز تأكيد من 6 أرقام إلى واتسابك لإتمام الاشتراك وإضافة رقمك إلى قائمة المشتركين.</p>
+                <!-- الباقة المجانية التجريبية -->
+                <div class="tier-card" id="tierFreeCard" role="button" tabindex="0">
+                    <div class="tier-pills">
+                        <span class="tier-badge free" data-i18n="tierFreeBadge">مجانية للتجربة — بدون بطاقة</span>
+                    </div>
+                    <h3 id="freePlanTitle">الباقة المجانية — جرّب بنفسك الآن</h3>
+                    <p class="tier-tagline" id="freePlanDesc">سجّل مجانًا بدون بطاقة بنكية وجرّب الوكيل الذكي ومزامنة التقويم على مواعيدك الحقيقية.</p>
+                    <div class="price-wrap">
+                        <div class="amount" data-i18n="tierFreePrice">مجانًا</div>
+                    </div>
+                    <div class="per" id="freePlanLimitText">حتى 3 مواعيد مجانية لتجربة الوكيل والتقويم</div>
+                    <ul class="feature-list" id="freePlanFeatures"></ul>
+                    <div class="tier-select-btn">
+                        <button type="button" class="btn btn-sm btn-outline" id="selectFreeBtn" style="width:100%;" data-i18n="tierSelectFreeBtn">اختر الباقة المجانية</button>
+                    </div>
+                </div>
+            </div>
 
-                    <form id="subscribeForm">
-                        <label for="subName" data-i18n="subNameLabel">الاسم الكامل</label>
-                        <input type="text" id="subName" name="name" data-i18n-placeholder="subNamePlaceholder" placeholder="اكتب اسمك الكامل" required minlength="2" maxlength="120" autocomplete="name">
+            <div class="sp-section" style="margin-bottom:0;">
+                <h2 style="margin:0 0 6px;" data-i18n="subFormTitle">سجّل بياناتك للاشتراك</h2>
+                <p class="muted" style="margin:0 0 12px;" data-i18n="subNote">بعد إدخال بياناتك، نرسل رمز تأكيد من 6 أرقام إلى واتسابك لإتمام الاشتراك وإضافة رقمك إلى قائمة المشتركين.</p>
 
-                        <label for="subPhone" data-i18n="subPhoneLabel">رقم الجوال (واتساب)</label>
-                        <input type="tel" id="subPhone" name="phone" data-i18n-placeholder="subPhonePlaceholder" placeholder="05XXXXXXXX أو 9665XXXXXXXX" required autocomplete="tel">
+                <div class="selected-tier-bar" id="selectedTierBar"></div>
 
-                        <label for="promoInput" data-i18n="promoLabel">كود الخصم (اختياري)</label>
+                <form id="subscribeForm">
+                    <div class="sp-grid-2">
+                        <div>
+                            <label for="subName" data-i18n="subNameLabel">الاسم الكامل</label>
+                            <input type="text" id="subName" name="name" data-i18n-placeholder="subNamePlaceholder" placeholder="اكتب اسمك الكامل" required minlength="2" maxlength="120" autocomplete="name">
+                        </div>
+                        <div>
+                            <label for="subPhone" data-i18n="subPhoneLabel">رقم الجوال (واتساب)</label>
+                            <input type="tel" id="subPhone" name="phone" data-i18n-placeholder="subPhonePlaceholder" placeholder="05XXXXXXXX أو 9665XXXXXXXX" required autocomplete="tel">
+                        </div>
+                    </div>
+
+                    <div id="promoSection">
+                        <label for="promoInput" style="margin-top:12px;" data-i18n="promoLabel">كود الخصم (اختياري)</label>
                         <div class="promo-row">
                             <input type="text" id="promoInput" data-i18n-placeholder="promoPlaceholder" placeholder="أدخل الكود مثل SAVE20" autocomplete="off">
                             <button type="button" class="btn btn-sm btn-outline" id="applyPromoBtn" data-i18n="promoApply">تطبيق</button>
@@ -153,41 +207,44 @@
                         </div>
                         <div class="error-box" id="promoError" style="display:none; margin-top:8px;"></div>
                         <div class="price-breakdown" id="priceBreakdown" style="display:none"></div>
-
-                        <label class="checkbox-row">
-                            <input type="checkbox" id="acceptTerms" required>
-                            <span>
-                                <span data-i18n="agreeTermsPrefix">أقرّ وأوافق على</span>
-                                <a href="/terms" target="_blank" rel="noopener" data-i18n="agreeTermsLink">شروط وسياسة الاستخدام</a>
-                                <span data-i18n="agreeTermsSuffix">وأتحمل كامل المسؤولية عن صحة الرقم المضاف.</span>
-                            </span>
-                        </label>
-
-                        <div class="error-box" id="subError" style="display:none"></div>
-                        <button class="btn" id="subscribeBtn" type="submit" data-i18n="subSendCodeBtn">إرسال رمز تأكيد الاشتراك عبر واتساب</button>
-                    </form>
-
-                    <form id="subConfirmForm" style="display:none">
-                        <div class="info-box" id="subSentInfo"></div>
-                        <label for="subOtp" style="margin-top:0" data-i18n="subOtpLabel">رمز تأكيد الاشتراك (6 أرقام)</label>
-                        <input type="text" id="subOtp" class="otp-input" inputmode="numeric" maxlength="6" placeholder="000000" required autocomplete="one-time-code">
-                        <div class="error-box" id="subConfirmError" style="display:none"></div>
-                        <button class="btn" id="subConfirmBtn" type="submit" data-i18n="subConfirmBtn">تأكيد الاشتراك</button>
-                        <div class="wa-actions" style="margin-top:12px;">
-                            <button type="button" class="btn btn-sm btn-outline" id="subResendBtn" data-i18n="unsubResend">إعادة إرسال الرمز</button>
-                            <button type="button" class="btn btn-sm btn-outline" id="subEditBtn" data-i18n="subEditBtn">تعديل البيانات</button>
-                        </div>
-                    </form>
-
-                    <div class="info-box" id="subPayRedirect" style="display:none;">
-                        <strong id="subPayRedirectTitle"></strong>
-                        <div id="subPayRedirectDetail" style="margin:6px 0 12px;"></div>
-                        <a class="btn btn-sm" id="subPayGoBtn" href="#" data-i18n="subPayGoBtn">الانتقال الآن إلى صفحة الدفع</a>
                     </div>
 
-                    <div class="success-box" id="subSuccess" style="display:none;">
-                        <strong id="subSuccessTitle"></strong>
-                        <div id="subSuccessDetail" style="margin-top:4px"></div>
+                    <label class="checkbox-row">
+                        <input type="checkbox" id="acceptTerms" required>
+                        <span>
+                            <span data-i18n="agreeTermsPrefix">أقرّ وأوافق على</span>
+                            <a href="/terms" target="_blank" rel="noopener" data-i18n="agreeTermsLink">شروط وسياسة الاستخدام</a>
+                            <span data-i18n="agreeTermsSuffix">وأتحمل كامل المسؤولية عن صحة الرقم المضاف.</span>
+                        </span>
+                    </label>
+
+                    <div class="error-box" id="subError" style="display:none"></div>
+                    <button class="btn" id="subscribeBtn" type="submit" data-i18n="subSendCodeBtn">إرسال رمز تأكيد الاشتراك عبر واتساب</button>
+                </form>
+
+                <form id="subConfirmForm" style="display:none">
+                    <div class="info-box" id="subSentInfo"></div>
+                    <label for="subOtp" style="margin-top:0" data-i18n="subOtpLabel">رمز تأكيد الاشتراك (6 أرقام)</label>
+                    <input type="text" id="subOtp" class="otp-input" inputmode="numeric" maxlength="6" placeholder="000000" required autocomplete="one-time-code">
+                    <div class="error-box" id="subConfirmError" style="display:none"></div>
+                    <button class="btn" id="subConfirmBtn" type="submit" data-i18n="subConfirmBtn">تأكيد الاشتراك</button>
+                    <div class="wa-actions" style="margin-top:12px;">
+                        <button type="button" class="btn btn-sm btn-outline" id="subResendBtn" data-i18n="unsubResend">إعادة إرسال الرمز</button>
+                        <button type="button" class="btn btn-sm btn-outline" id="subEditBtn" data-i18n="subEditBtn">تعديل البيانات</button>
+                    </div>
+                </form>
+
+                <div class="info-box" id="subPayRedirect" style="display:none; margin-top:14px;">
+                    <strong id="subPayRedirectTitle"></strong>
+                    <div id="subPayRedirectDetail" style="margin:6px 0 12px;"></div>
+                    <a class="btn btn-sm" id="subPayGoBtn" href="#" data-i18n="subPayGoBtn">الانتقال الآن إلى صفحة الدفع</a>
+                </div>
+
+                <div class="success-box" id="subSuccess" style="display:none;">
+                    <strong id="subSuccessTitle"></strong>
+                    <div id="subSuccessDetail" style="margin-top:4px"></div>
+                    <div id="subSuccessCalWrap" style="display:none; margin-top:12px;">
+                        <a class="btn btn-sm" id="subSuccessCalBtn" href="#" target="_blank" rel="noopener" data-i18n="subCalConnectBtn">ربط جدول مواعيدك بتقويم جهازك الآن</a>
                     </div>
                 </div>
             </div>
@@ -251,6 +308,7 @@
         let basePricing = null;
         let appliedPromo = null;
         let currentPricing = null;
+        let selectedTier = 'pro';
 
         const METHOD_LABELS = {
             MADA: { ar: 'مدى', en: 'mada' },
@@ -374,10 +432,62 @@
             }
 
             const confirmBtn = document.getElementById('subConfirmBtn');
+            const isFree = selectedTier === 'free' && Boolean(publicPlan.freeEnabled);
+            const effectiveNeedsPay = !isFree && needsPay;
             if (confirmBtn && !confirmBtn.disabled) {
-                confirmBtn.textContent = needsPay ? I18N.t('subConfirmAndPayBtn') : I18N.t('subConfirmBtn');
+                confirmBtn.textContent = effectiveNeedsPay ? I18N.t('subConfirmAndPayBtn') : I18N.t('subConfirmBtn');
             }
+
+            // Free tier card
+            const freeCard = document.getElementById('tierFreeCard');
+            const tierCardsWrap = document.getElementById('tierCards');
+            if (publicPlan.freeEnabled) {
+                freeCard.style.display = 'flex';
+                tierCardsWrap.classList.remove('single-tier');
+                const limit = Number(publicPlan.freeMaxAppointments || 3);
+                document.getElementById('freePlanTitle').textContent = I18N.pick(publicPlan.freeNameAr, publicPlan.freeNameEn);
+                document.getElementById('freePlanDesc').textContent = I18N.pick(publicPlan.freeDescAr, publicPlan.freeDescEn);
+                document.getElementById('freePlanLimitText').textContent = I18N.t('tierFreeLimitLabel', { limit });
+                const ful = document.getElementById('freePlanFeatures');
+                ful.innerHTML = '';
+                const freeFeats = I18N.getLang() === 'en' ? (publicPlan.freeFeaturesEn || publicPlan.freeFeaturesAr || []) : (publicPlan.freeFeaturesAr || []);
+                for (const f of freeFeats) {
+                    const li = document.createElement('li');
+                    li.textContent = String(f).split('{limit}').join(String(limit));
+                    ful.appendChild(li);
+                }
+            } else {
+                freeCard.style.display = 'none';
+                tierCardsWrap.classList.add('single-tier');
+                selectedTier = 'pro';
+            }
+
+            // Active selection styling & form bar
+            const proSelected = selectedTier !== 'free';
+            document.getElementById('tierProCard').classList.toggle('selected', proSelected);
+            document.getElementById('tierFreeCard').classList.toggle('selected', !proSelected);
+
+            const proBtn = document.getElementById('selectProBtn');
+            const freeBtn = document.getElementById('selectFreeBtn');
+            proBtn.className = 'btn btn-sm' + (proSelected ? '' : ' btn-outline');
+            proBtn.textContent = proSelected ? I18N.t('tierSelectedBtn') : I18N.t('tierSelectProBtn');
+            freeBtn.className = 'btn btn-sm' + (!proSelected ? '' : ' btn-outline');
+            freeBtn.textContent = !proSelected ? I18N.t('tierSelectedBtn') : I18N.t('tierSelectFreeBtn');
+
+            document.getElementById('promoSection').style.display = proSelected ? 'block' : 'none';
+            const bar = document.getElementById('selectedTierBar');
+            bar.textContent = proSelected
+                ? I18N.t('selectedTierProText', { price: fmtMoney(pricing.finalPrice) })
+                : I18N.t('selectedTierFreeText', { limit: Number(publicPlan.freeMaxAppointments || 3) });
         }
+
+        function setSelectedTier(tier) {
+            selectedTier = tier === 'free' && publicPlan && publicPlan.freeEnabled ? 'free' : 'pro';
+            renderPlan();
+        }
+
+        document.getElementById('tierProCard').addEventListener('click', () => setSelectedTier('pro'));
+        document.getElementById('tierFreeCard').addEventListener('click', () => setSelectedTier('free'));
 
         function loadPublicInfo() {
             fetch('/api/public-info').then((r) => r.json()).then((info) => {
@@ -498,7 +608,8 @@
             const payload = {
                 name: nameInput.value.trim(),
                 phone: phoneInput.value.trim(),
-                promoCode: appliedPromo ? appliedPromo.code : '',
+                planTier: selectedTier,
+                promoCode: selectedTier === 'pro' && appliedPromo ? appliedPromo.code : '',
                 acceptedTerms: acceptTerms,
             };
 
@@ -592,11 +703,24 @@
                 document.getElementById('subSuccessTitle').textContent = data.alreadyRegistered
                     ? I18N.t('subOkUpdated')
                     : I18N.t('subOkNew');
-                document.getElementById('subSuccessDetail').textContent = I18N.t('subOkDetailPrice', {
-                    name: data.name,
-                    phone: data.display,
-                    price: fmtMoney(data.pricing ? data.pricing.finalPrice : 0),
-                });
+                document.getElementById('subSuccessDetail').textContent = data.planTier === 'free'
+                    ? I18N.t('subOkFreeDetail', {
+                        name: data.name,
+                        phone: data.display,
+                        limit: data.appointmentLimit || 3,
+                    })
+                    : I18N.t('subOkDetailPrice', {
+                        name: data.name,
+                        phone: data.display,
+                        price: fmtMoney(data.pricing ? data.pricing.finalPrice : 0),
+                    });
+                const calWrap = document.getElementById('subSuccessCalWrap');
+                if (data.calendarConnectUrl) {
+                    document.getElementById('subSuccessCalBtn').href = data.calendarConnectUrl;
+                    calWrap.style.display = 'block';
+                } else {
+                    calWrap.style.display = 'none';
+                }
                 okBox.style.display = 'block';
                 document.getElementById('subName').value = '';
                 document.getElementById('subPhone').value = '';

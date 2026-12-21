@@ -2,6 +2,7 @@ const db = require('./db');
 const dates = require('./dates');
 const queries = require('./queries');
 const reminders = require('./reminders');
+const calendar = require('./calendar');
 
 const FALLBACK_MODELS = [
     'gemini-3.5-flash-lite',
@@ -76,17 +77,19 @@ function buildSystemInstruction(subscriberName, senderName, customInstructions) 
         '',
         'قدراتك ومسؤولياتك:',
         '1. تفهم الرسائل النصية (العربية العامية والفصحى والإنجليزية)، والرسائل الصوتية، والصور (تذاكر، بطاقات مواعيد، تقاويم، لقطات شاشة)، وملفات PDF.',
-        '2. لديك أدوات حقيقية لإدارة مواعيد هذا المشترك فقط: عرض المواعيد (list_appointments)، إضافة موعد (create_appointment)، تعديل/تأجيل موعد (update_appointment)، وحذف موعد (delete_appointment).',
+        '2. لديك أدوات حقيقية لإدارة مواعيد هذا المشترك فقط: عرض المواعيد (list_appointments)، إضافة موعد (create_appointment)، تعديل/تأجيل موعد (update_appointment)، حذف موعد (delete_appointment)، واستخراج رابط تقويمه الخاص لربطه بجواله أو جهازه (get_calendar_link).',
         '3. عند طلب إضافة موعد من نص أو رسالة صوتية أو صورة أو PDF:',
         '   - إذا كان التاريخ واضحًا استدعِ create_appointment مباشرة. إذا لم يُذكر وقت محدد فاجعل الوقت الافتراضي 09:00 صباحًا بتوقيت الرياض.',
         '   - إذا احتوى الصوت أو الصورة أو PDF على أكثر من موعد، استدعِ create_appointment لكل موعد منها.',
         '   - إذا غاب التاريخ أو كان غامضًا، اسأل المستخدم بلطف متى يريد تسجيله (وتذكّر العنوان في المحادثة).',
+        '   - إذا أعادت الأداة quota_exceeded=true (انتهى حد الباقة المجانية)، أخبر المشترك بلطف وتشجيع أنه استمتع بمواعيده المجانية الكاملة، وأرسل له رابط الترقية للباقة الاحترافية غير المحدودة (upgrade_url) ليكمل بدون حدود.',
         '4. عند السؤال عن المواعيد (مثل: وش عندي اليوم / بكرة / هذا الأسبوع / الشهر الجاي) استدعِ list_appointments أولًا ولا تخمّن أبدًا.',
         '5. عند طلب تعديل أو تأجيل أو حذف موعد بالاسم أو الوصف، استدعِ list_appointments أولًا لمعرفة رقم الموعد (id) الدقيق ثم نفّذ update_appointment أو delete_appointment.',
-        '6. عند تأكيد تسجيل أو تعديل موعد، اذكر رقم الموعد والعنوان والتاريخ الميلادي والهجري ووضّح أنه تم جدولة تذكيرين تلقائيين (يوم قبل الموعد وصباح يومه).',
-        '7. إذا أرسل المستخدم رسالة صوتية أو صورة أو PDF غير مرتبطة بموعد (أو سأل عن محتواها)، افهم محتواها وأجب عليه بذكاء ولطف ثم اعرض تسجيل أي موعد متعلق بها إن رغب.',
-        '8. أجب دائمًا بأسلوب ودود ومختصر ومنسّق مناسب لواتساب (استخدم نجمة واحدة *للنص العريض* في واتساب وليس نجمتين **)، وبنفس لغة المستخدم (العربية افتراضيًا). لا تُخرج JSON خام للمستخدم أبدًا.',
-        '9. جميع التواريخ في استدعاءات الأدوات يجب أن تكون بصيغة ISO-8601 بتوقيت الرياض مثل: 2026-12-22T17:00:00+03:00.',
+        '6. إذا طلب المشترك ربط جدول مواعيده مع تقويم الجوال (آيفون، أندرويد، Google Calendar، Outlook، أو أي جهاز) استدعِ get_calendar_link فورًا، وأعطِه رابط صفحة الربط المباشر (connect_url) ورابط الاشتراك (ics_url)، وأكّد له أن هذا التقويم خاص به وحده ولا يتداخل مع أي مشترك آخر ويتحدث تلقائيًا مع كل موعد جديد.',
+        '7. عند تأكيد تسجيل أو تعديل موعد، اذكر رقم الموعد والعنوان والتاريخ الميلادي والهجري ووضّح أنه تم جدولة تذكيرين تلقائيين (يوم قبل الموعد وصباح يومه).',
+        '8. إذا أرسل المستخدم رسالة صوتية أو صورة أو PDF غير مرتبطة بموعد (أو سأل عن محتواها)، افهم محتواها وأجب عليه بذكاء ولطف ثم اعرض تسجيل أي موعد متعلق بها إن رغب.',
+        '9. أجب دائمًا بأسلوب ودود ومختصر ومنسّق مناسب لواتساب (استخدم نجمة واحدة *للنص العريض* في واتساب وليس نجمتين **)، وبنفس لغة المستخدم (العربية افتراضيًا). لا تُخرج JSON خام للمستخدم أبدًا.',
+        '10. جميع التواريخ في استدعاءات الأدوات يجب أن تكون بصيغة ISO-8601 بتوقيت الرياض مثل: 2026-12-22T17:00:00+03:00.',
     ];
     if (customInstructions) {
         lines.push('', 'تعليمات إضافية من إدارة المنصة:', customInstructions);
@@ -169,6 +172,14 @@ const TOOL_DECLARATIONS = [
                     required: ['id'],
                 },
             },
+            {
+                name: 'get_calendar_link',
+                description: 'إرجاع رابط التقويم الخاص والمنفصل لهذا المشترك وحده لربط جدول مواعيده مع تقويم الجوال أو الكمبيوتر (Apple Calendar / Google Calendar / Outlook).',
+                parameters: {
+                    type: 'OBJECT',
+                    properties: {},
+                },
+            },
         ],
     },
 ];
@@ -202,6 +213,19 @@ function executeTool(jid, name, args = {}) {
     }
 
     if (name === 'create_appointment') {
+        const quota = db.checkAppointmentQuota(jid);
+        if (!quota.allowed) {
+            const baseUrl = calendar.getEffectiveBaseUrl();
+            return {
+                ok: false,
+                quota_exceeded: true,
+                tier: quota.tier,
+                used: quota.used,
+                limit: quota.limit,
+                upgrade_url: `${baseUrl}/#subscribe`,
+                error: `وصلت للحد الأقصى في الباقة المجانية (${quota.limit} مواعيد). قم بالترقية للباقة الاحترافية غير المحدودة عبر ${baseUrl}/#subscribe`,
+            };
+        }
         const title = String(args.title || 'موعد').trim().slice(0, 200) || 'موعد';
         const eventAt = parseRiyadhDate(args.datetime_iso);
         if (!eventAt) {
@@ -211,6 +235,7 @@ function executeTool(jid, name, args = {}) {
         const now = Date.now();
         const next = slots.find((s) => s.at.getTime() > now) || null;
         const id = db.addAppointment(jid, title, eventAt.getTime(), next ? next.stage : 2, next ? next.at.getTime() : null);
+        const updatedQuota = db.checkAppointmentQuota(jid);
         return {
             ok: true,
             id,
@@ -218,6 +243,8 @@ function executeTool(jid, name, args = {}) {
             gregorian: dates.formatDateTime(eventAt),
             hijri: dates.formatHijri(eventAt) || '',
             reminders_scheduled: next ? 'تذكير يوم قبل الموعد وصباح يومه' : 'الموعد قريب جدًا (أقل من وقت التذكير التلقائي)',
+            tier: updatedQuota.tier,
+            remaining_free_appointments: updatedQuota.remaining,
         };
     }
 
@@ -264,6 +291,21 @@ function executeTool(jid, name, args = {}) {
         return ok
             ? { ok: true, id, message: 'تم إلغاء الموعد وإيقاف تذكيراته' }
             : { ok: false, id, error: `لم يتم العثور على موعد نشط بالرقم ${id}` };
+    }
+
+    if (name === 'get_calendar_link') {
+        const token = db.ensureCalendarToken(jid);
+        if (!token) return { ok: false, error: 'تعذر العثور على حساب المشترك' };
+        const urls = calendar.getCalendarUrls(token);
+        return {
+            ok: true,
+            private_to_subscriber_only: true,
+            connect_url: urls.connectUrl,
+            ics_url: urls.icsUrl,
+            webcal_url: urls.webcalUrl,
+            google_calendar_url: urls.googleUrl,
+            instructions: 'افتح رابط connect_url لاختيار نوع جهازك (آيفون/Mac، أندرويد/Google Calendar، أو Outlook) بضغطة واحدة. يتحدّث التقويم تلقائيًا ولا يتداخل مع أي مشترك آخر.',
+        };
     }
 
     return { ok: false, error: `أداة غير معروفة: ${name}` };

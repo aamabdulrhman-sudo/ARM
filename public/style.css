@@ -1345,6 +1345,135 @@ tr.clickable:hover td { background: var(--surface-subtle); }
     }
 }
 
+/* ===== Two-Tier Plan Selector ===== */
+.tier-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-bottom: 22px;
+}
+
+.tier-cards.single-tier {
+    grid-template-columns: 1fr;
+}
+
+.tier-card {
+    position: relative;
+    background: var(--surface-subtle);
+    border: 2px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 20px;
+    cursor: pointer;
+    transition: border-color 0.18s, box-shadow 0.18s, transform 0.15s, background 0.18s;
+    display: flex;
+    flex-direction: column;
+}
+
+.tier-card:hover {
+    border-color: var(--brand-border);
+    transform: translateY(-2px);
+}
+
+.tier-card.selected {
+    background: var(--surface);
+    border-color: var(--brand);
+    box-shadow: 0 8px 24px rgba(15, 76, 58, 0.10);
+}
+
+.tier-card.featured {
+    background: linear-gradient(180deg, rgba(15, 76, 58, 0.04) 0%, var(--surface) 45%);
+}
+
+.tier-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+    align-items: center;
+}
+
+.tier-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    background: var(--brand);
+    color: #fff;
+}
+
+.tier-badge.free {
+    background: var(--brand-soft);
+    color: var(--brand);
+    border: 1px solid var(--brand-border);
+}
+
+.tier-card h3 {
+    margin: 0 0 6px;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--text);
+}
+
+.tier-tagline {
+    margin: 0 0 12px;
+    font-size: 13.5px;
+    color: var(--text-secondary);
+    line-height: 1.55;
+}
+
+.tier-select-btn {
+    margin-top: auto;
+    padding-top: 14px;
+}
+
+.selected-tier-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--brand-soft);
+    border: 1px solid var(--brand-border);
+    color: var(--brand);
+    font-size: 13.5px;
+    font-weight: 700;
+    margin-bottom: 14px;
+}
+
+.psych-hook-strip {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin: 0 0 22px;
+}
+
+.psych-hook {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 12px 14px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.psych-hook strong {
+    display: block;
+    color: var(--text);
+    font-size: 13.5px;
+    margin-bottom: 3px;
+}
+
+@media (max-width: 780px) {
+    .tier-cards,
+    .psych-hook-strip {
+        grid-template-columns: 1fr;
+    }
+}
+
 @media (max-width: 860px) {
     .hero-grid,
     .plan-split,

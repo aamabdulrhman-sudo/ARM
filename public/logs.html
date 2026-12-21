@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>سجل الأرقام — مواعيد</title>
-    <link rel="stylesheet" href="/style.css?v=20261221">
-    <script src="/i18n.js?v=20261221"></script>
+    <link rel="stylesheet" href="/style.css?v=20261221d">
+    <script src="/i18n.js?v=20261221d"></script>
 </head>
 <body>
     <header class="topbar">
@@ -100,6 +100,8 @@
             if (src === 'resubscribe') return I18N.t('logSrcResubscribe');
             if (src === 'otp_subscribe') return I18N.t('logSrcOtpSubscribe');
             if (src === 'otp_resubscribe') return I18N.t('logSrcOtpResubscribe');
+            if (src === 'free_subscribe') return I18N.t('logSrcFreeSub');
+            if (src === 'free_resubscribe') return I18N.t('logSrcFreeResub');
             if (src === 'streampay_subscribe') return I18N.t('logSrcStreamPaySub');
             if (src === 'streampay_resubscribe') return I18N.t('logSrcStreamPayResub');
             if (src === 'otp_unsubscribe') return I18N.t('logSrcOtpUnsub');

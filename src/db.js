@@ -1,4 +1,5 @@
 const { DatabaseSync } = require('node:sqlite');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { config } = require('./config');
@@ -101,6 +102,23 @@ function init() {
     }
     if (!contactCols.has('final_price')) {
         db.exec('ALTER TABLE contacts ADD COLUMN final_price REAL');
+    }
+    if (!contactCols.has('plan_tier')) {
+        db.exec("ALTER TABLE contacts ADD COLUMN plan_tier TEXT NOT NULL DEFAULT 'pro'");
+    }
+    if (!contactCols.has('appointment_limit')) {
+        db.exec('ALTER TABLE contacts ADD COLUMN appointment_limit INTEGER');
+    }
+    if (!contactCols.has('calendar_token')) {
+        db.exec("ALTER TABLE contacts ADD COLUMN calendar_token TEXT NOT NULL DEFAULT ''");
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS idx_contacts_cal_token ON contacts(calendar_token)');
+
+    // Backfill private calendar tokens for any existing subscribers
+    const missingTokens = db.prepare("SELECT jid FROM contacts WHERE calendar_token = '' OR calendar_token IS NULL").all();
+    for (const row of missingTokens) {
+        const tok = crypto.randomBytes(24).toString('hex');
+        db.prepare('UPDATE contacts SET calendar_token = ? WHERE jid = ?').run(tok, row.jid);
     }
 
     const logCols = new Set(db.prepare('PRAGMA table_info(activity_logs)').all().map((c) => c.name));
@@ -230,27 +248,36 @@ function upsertContact(jid, name, overwriteName = false, extra = null) {
     const cleanName = String(name || '').trim().slice(0, 120);
     const promoCode = extra && extra.promoCode ? String(extra.promoCode).trim().toUpperCase().slice(0, 40) : '';
     const finalPrice = extra && Number.isFinite(Number(extra.finalPrice)) ? Number(extra.finalPrice) : null;
-    const existing = db.prepare('SELECT jid FROM contacts WHERE jid = ?').get(jid);
+    const planTier = extra && extra.planTier === 'free' ? 'free' : 'pro';
+    const appointmentLimit = planTier === 'free'
+        ? Math.max(1, parseInt(extra && extra.appointmentLimit != null ? extra.appointmentLimit : 3, 10) || 3)
+        : null;
+    const existing = db.prepare('SELECT jid, calendar_token FROM contacts WHERE jid = ?').get(jid);
+    const calToken = (existing && existing.calendar_token) || crypto.randomBytes(24).toString('hex');
     if (overwriteName) {
         db.prepare(`
-            INSERT INTO contacts (jid, name, updated_at, promo_code, final_price)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO contacts (jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit, calendar_token)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(jid) DO UPDATE SET
                 name = CASE WHEN excluded.name != '' THEN excluded.name ELSE contacts.name END,
                 updated_at = excluded.updated_at,
                 promo_code = excluded.promo_code,
-                final_price = excluded.final_price
-        `).run(jid, cleanName, Date.now(), promoCode, finalPrice);
+                final_price = excluded.final_price,
+                plan_tier = excluded.plan_tier,
+                appointment_limit = excluded.appointment_limit,
+                calendar_token = CASE WHEN contacts.calendar_token != '' THEN contacts.calendar_token ELSE excluded.calendar_token END
+        `).run(jid, cleanName, Date.now(), promoCode, finalPrice, planTier, appointmentLimit, calToken);
     } else {
         db.prepare(`
-            INSERT INTO contacts (jid, name, updated_at)
-            VALUES (?, ?, ?)
+            INSERT INTO contacts (jid, name, updated_at, plan_tier, appointment_limit, calendar_token)
+            VALUES (?, ?, ?, 'pro', NULL, ?)
             ON CONFLICT(jid) DO UPDATE SET
                 name = CASE WHEN contacts.name = '' AND excluded.name != '' THEN excluded.name ELSE contacts.name END,
-                updated_at = excluded.updated_at
-        `).run(jid, cleanName, Date.now());
+                updated_at = excluded.updated_at,
+                calendar_token = CASE WHEN contacts.calendar_token != '' THEN contacts.calendar_token ELSE excluded.calendar_token END
+        `).run(jid, cleanName, Date.now(), calToken);
     }
-    return { existed: Boolean(existing) };
+    return { existed: Boolean(existing), calendarToken: calToken };
 }
 
 function normalizeDigits(raw) {
@@ -271,7 +298,40 @@ function normalizePhone(raw) {
 }
 
 function getContact(jid) {
-    return db.prepare('SELECT jid, name, updated_at, promo_code, final_price FROM contacts WHERE jid = ?').get(jid) || null;
+    return db.prepare('SELECT jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit, calendar_token FROM contacts WHERE jid = ?').get(jid) || null;
+}
+
+function getContactByCalendarToken(token) {
+    const clean = String(token || '').trim();
+    if (!/^[a-f0-9]{24,64}$/i.test(clean)) return null;
+    return db.prepare('SELECT jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit, calendar_token FROM contacts WHERE calendar_token = ?').get(clean) || null;
+}
+
+function ensureCalendarToken(jid) {
+    const contact = getContactByJidOrPhone(jid);
+    if (!contact) return null;
+    if (contact.calendar_token) return contact.calendar_token;
+    const tok = crypto.randomBytes(24).toString('hex');
+    db.prepare('UPDATE contacts SET calendar_token = ? WHERE jid = ?').run(tok, contact.jid);
+    return tok;
+}
+
+function checkAppointmentQuota(jid) {
+    const contact = getContactByJidOrPhone(jid);
+    if (!contact) {
+        return { allowed: false, used: 0, limit: 0, remaining: 0, tier: 'none' };
+    }
+    const tier = contact.plan_tier === 'free' ? 'free' : 'pro';
+    const limit = tier === 'free' && contact.appointment_limit != null
+        ? Math.max(1, Number(contact.appointment_limit))
+        : null;
+    const row = db.prepare("SELECT COUNT(*) AS c FROM appointments WHERE chat_jid = ? AND status != 'cancelled'").get(contact.jid);
+    const used = Number((row && row.c) || 0);
+    if (limit === null) {
+        return { allowed: true, used, limit: null, remaining: null, tier };
+    }
+    const remaining = Math.max(0, limit - used);
+    return { allowed: used < limit, used, limit, remaining, tier };
 }
 
 function getContactByJidOrPhone(rawJidOrPhone) {
@@ -294,7 +354,7 @@ function isSubscribed(rawJidOrPhone) {
 }
 
 function getContacts() {
-    return db.prepare('SELECT jid, name, updated_at, promo_code, final_price FROM contacts ORDER BY updated_at DESC').all();
+    return db.prepare('SELECT jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit, calendar_token FROM contacts ORDER BY updated_at DESC').all();
 }
 
 function deleteContact(jid) {
@@ -344,26 +404,46 @@ function deleteSetting(key) {
 function defaultPlan() {
     const parsedPrice = Number(config.subscriptionPriceSar);
     return {
-        nameAr: 'اشترك في الخدمة',
-        nameEn: 'Subscribe to the Service',
+        nameAr: 'الباقة الاحترافية — راحة بالك تبدأ هنا',
+        nameEn: 'Pro Plan — Never Miss What Matters',
         basePrice: Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 29,
-        periodAr: 'ريال سعودي / شهريًا لكل رقم',
-        periodEn: 'SAR / month per number',
+        periodAr: 'ريال / شهريًا — أقل من ريال واحد في اليوم!',
+        periodEn: 'SAR / month — less than 1 SAR a day!',
         directDiscountType: 'none',
         directDiscountValue: 0,
         directDiscountLabelAr: '',
         directDiscountLabelEn: '',
         featuresAr: [
-            'مواعيد غير محدودة عبر واتساب',
-            'تسجيل بالصورة أو PDF أو النص',
-            'تذكيران تلقائيان لكل موعد',
-            'إدارة مواعيدك من أي جهاز',
+            'مواعيد غير محدودة — وداعًا لنسيان موعد طبيب أو اجتماع مهم أو رحلة طيران',
+            'وكيلك الذكي الشخصي 24/7 في واتساب: يفهم كلامك، رسائلك الصوتية، الصور، وملفات PDF في ثوانٍ',
+            'ربط تلقائي ومباشر بتقويم جوالك وجهازك (آيفون، أندرويد، Google، Outlook) بتقويم خاص بك وحدك',
+            'تذكير ذكي مزدوج (قبل الموعد بيوم وصباح يومه) بالتاريخين الميلادي والهجري لتصل دائمًا قبل الوقت',
+            'تعديل وتأجيل وحذف واستعراض جدولك كاملًا برسالة صوتية أو نصية عابرة — بدون أي تطبيق إضافي',
         ],
         featuresEn: [
-            'Unlimited appointments via WhatsApp',
-            'Add via text, image, or PDF',
-            'Two automatic reminders per appointment',
-            'Manage your schedule from any device',
+            'Unlimited appointments — never miss a doctor visit, client meeting, flight, or deadline again',
+            'Your 24/7 Personal AI Agent inside WhatsApp: understands text, voice notes, images, and PDFs instantly',
+            'Private 1-tap calendar sync with iPhone, Android, Google Calendar & Outlook — strictly yours alone',
+            'Smart double reminders (day before & morning of event) in Gregorian & Hijri so you are always ahead',
+            'Reschedule, cancel, or ask about your week in natural conversation — zero extra apps needed',
+        ],
+        freeEnabled: true,
+        freeMaxAppointments: 3,
+        freeNameAr: 'الباقة المجانية — جرّب بنفسك الآن',
+        freeNameEn: 'Free Trial — Experience It Risk-Free',
+        freeDescAr: 'سجّل مجانًا بدون بطاقة بنكية وجرّب الوكيل الذكي ومزامنة التقويم على مواعيدك الحقيقية.',
+        freeDescEn: 'Sign up free with no card required and test the AI Agent & calendar sync on real appointments.',
+        freeFeaturesAr: [
+            'حتى {limit} مواعيد مجانية لتجربة الخدمة فعليًا',
+            'تجربة الوكيل الذكي (نص + رسالة صوتية + صورة + PDF)',
+            'رابط تقويم خاص بك يتزامن مع جوالك تلقائيًا',
+            'تذكير تلقائي بالتاريخ الميلادي والهجري — وترقية فورية متى ما حبيت',
+        ],
+        freeFeaturesEn: [
+            'Up to {limit} free appointments to test the full experience',
+            'Full AI Agent access (text, voice notes, images & PDFs)',
+            'Private personal calendar sync link for your phone',
+            'Automatic Gregorian & Hijri reminders — upgrade anytime in seconds',
         ],
     };
 }
@@ -388,6 +468,14 @@ function getPlan() {
                 : 0,
             featuresAr: Array.isArray(parsed.featuresAr) && parsed.featuresAr.length ? parsed.featuresAr : def.featuresAr,
             featuresEn: Array.isArray(parsed.featuresEn) && parsed.featuresEn.length ? parsed.featuresEn : def.featuresEn,
+            freeEnabled: parsed.freeEnabled !== undefined ? Boolean(parsed.freeEnabled) : def.freeEnabled,
+            freeMaxAppointments: Math.min(100, Math.max(1, parseInt(parsed.freeMaxAppointments, 10) || def.freeMaxAppointments)),
+            freeNameAr: String(parsed.freeNameAr || def.freeNameAr).trim().slice(0, 80) || def.freeNameAr,
+            freeNameEn: String(parsed.freeNameEn || def.freeNameEn).trim().slice(0, 80) || def.freeNameEn,
+            freeDescAr: String(parsed.freeDescAr || def.freeDescAr).trim().slice(0, 220) || def.freeDescAr,
+            freeDescEn: String(parsed.freeDescEn || def.freeDescEn).trim().slice(0, 220) || def.freeDescEn,
+            freeFeaturesAr: Array.isArray(parsed.freeFeaturesAr) && parsed.freeFeaturesAr.length ? parsed.freeFeaturesAr : def.freeFeaturesAr,
+            freeFeaturesEn: Array.isArray(parsed.freeFeaturesEn) && parsed.freeFeaturesEn.length ? parsed.freeFeaturesEn : def.freeFeaturesEn,
         };
     } catch {
         return def;
@@ -694,9 +782,9 @@ function getActivityLogStats() {
 module.exports = {
     init, addAppointment, listActive, getById, cancel, cancelAllForChat, updateAppointment, dueReminders, updateReminder, markPast,
     addChatMessage, getChatHistory, clearChatHistory,
-    getOwner, setOwner, upsertContact, getContact, getContactByJidOrPhone, isSubscribed, getContacts, deleteContact, clearContacts, getAppointmentSummary, listByChat,
+    getOwner, setOwner, upsertContact, getContact, getContactByJidOrPhone, getContactByCalendarToken, ensureCalendarToken, checkAppointmentQuota, isSubscribed, getContacts, deleteContact, clearContacts, getAppointmentSummary, listByChat,
     getSetting, setSetting, deleteSetting,
-    getPlan, savePlan,
+    defaultPlan, getPlan, savePlan,
     getSenderSettings, saveSenderSettings,
     getAgentSettings, saveAgentSettings, VALID_GEMINI_MODELS,
     getStreamPaySettings, saveStreamPaySettings,

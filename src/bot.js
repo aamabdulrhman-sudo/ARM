@@ -12,6 +12,7 @@ const agent = require('./agent');
 const queries = require('./queries');
 const messenger = require('./messenger');
 const reminders = require('./reminders');
+const calendar = require('./calendar');
 const { config } = require('./config');
 
 const HELP_TEXT = [
@@ -177,6 +178,15 @@ function resetStateForInit() {
 }
 
 function addAppointment(jid, title, eventAt) {
+    const quota = db.checkAppointmentQuota(jid);
+    if (!quota.allowed) {
+        const baseUrl = calendar.getEffectiveBaseUrl();
+        return messenger.send(jid, [
+            `⚠️ وصلت للحد الأقصى للمواعيد في الباقة المجانية (${quota.limit} مواعيد).`,
+            'اشترك الآن في الباقة الاحترافية لمواعيد غير محدودة وتذكيرات تلقائية وربط كامل مع تقويم جهازك:',
+            `${baseUrl}/#subscribe`,
+        ].join('\n')).then(() => null);
+    }
     title = (title || 'موعد').trim().slice(0, 200) || 'موعد';
     const slots = reminders.reminderSlots(eventAt);
     const now = Date.now();
@@ -395,6 +405,21 @@ async function handleMessage(msg) {
     }
 
     // Local fallback when AI Agent is disabled or temporarily unavailable
+    if (/^(تقويم|التقويم|رابط\s+التقويم|ربط\s+التقويم|calendar)$/i.test(text)) {
+        const token = db.ensureCalendarToken(jid);
+        if (token) {
+            const urls = calendar.getCalendarUrls(token);
+            return messenger.send(jid, [
+                '🗓 *رابط تقويمك الخاص* (منفصل تمامًا ولا يتداخل مع أي مشترك آخر):',
+                '',
+                `📱 للربط السريع (آيفون / أندرويد / Google / Outlook):`,
+                urls.connectUrl,
+                '',
+                `🔗 رابط الاشتراك المباشر (.ics):`,
+                urls.icsUrl,
+            ].join('\n'));
+        }
+    }
     const intent = parser.parseMessage(text);
     if (intent.type === 'list') return sendList(jid, null);
     if (intent.type === 'delete') return handleDeleteById(jid, intent.id);

@@ -7,6 +7,7 @@ const bot = require('./bot');
 const messenger = require('./messenger');
 const streampay = require('./streampay');
 const agent = require('./agent');
+const calendar = require('./calendar');
 const { config } = require('./config');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -289,9 +290,11 @@ function completePaidOrder(orderId, { streamInvoiceId = '', streamPaymentId = ''
         if (check.ok) promoRow = check.promo;
     }
 
-    const { existed } = db.upsertContact(order.jid, order.name, true, {
+    const { existed, calendarToken } = db.upsertContact(order.jid, order.name, true, {
         promoCode: order.promo_code || '',
         finalPrice: Number(order.final_price || 0),
+        planTier: 'pro',
+        appointmentLimit: null,
     });
     if (promoRow) {
         db.incrementPromoUsage(promoRow.id);
@@ -311,6 +314,7 @@ function completePaidOrder(orderId, { streamInvoiceId = '', streamPaymentId = ''
         userAgent: clientInfo.userAgent || '',
         deviceFingerprint: clientInfo.deviceFingerprint || '',
         meta: {
+            planTier: 'pro',
             finalPrice: Number(order.final_price || 0),
             currency: order.currency || 'SAR',
             promoCode: order.promo_code || '',
@@ -334,15 +338,16 @@ function completePaidOrder(orderId, { streamInvoiceId = '', streamPaymentId = ''
         },
     });
 
+    const calUrls = calendar.getCalendarUrls(calendarToken);
     const welcomeMessage = [
-        `✅ أهلًا ${order.name}! تم استلام دفعتك (${order.final_price} ${order.currency || 'SAR'}) وتأكيد اشتراكك في منصة مواعيد بنجاح.`,
+        `✅ أهلًا ${order.name}! تم استلام دفعتك (${order.final_price} ${order.currency || 'SAR'}) وتفعيل الباقة الاحترافية غير المحدودة بنجاح.`,
         '',
-        'يمكنك الآن إرسال مواعيدك هنا مباشرة (نصًا أو صورة أو PDF) وسأقوم بتسجيلها وتذكيرك بها تلقائيًا.',
-        'أرسل "مساعدة" في أي وقت لمعرفة الأوامر السريعة.',
+        'يمكنك الآن إرسال مواعيدك هنا مباشرة (نصًا أو رسالة صوتية أو صورة أو PDF) وسأتولى تسجيلها وتذكيرك بها تلقائيًا.',
+        `🗓 لربط جدول مواعيدك الخاص بتقويم جوالك أو جهازك:\n${calUrls.connectUrl}`,
     ].join('\n');
     messenger.send(order.jid, welcomeMessage).catch(() => {});
 
-    return { ok: true, alreadyCompleted: false, alreadyRegistered: existed, order };
+    return { ok: true, alreadyCompleted: false, alreadyRegistered: existed, order, calendarConnectUrl: calUrls.connectUrl };
 }
 
 function createServer() {
@@ -411,6 +416,30 @@ function createServer() {
         res.sendFile(path.join(PUBLIC_DIR, 'terms.html'), { dotfiles: 'allow' });
     });
 
+    app.get('/cal/:token.ics', (req, res) => {
+        const contact = db.getContactByCalendarToken(req.params.token);
+        if (!contact) {
+            return res.status(404).type('text/plain; charset=utf-8').send('التقويم غير موجود أو تم إلغاء الاشتراك');
+        }
+        const rows = db.listActive(contact.jid);
+        const ics = calendar.buildIcsForContact(contact, rows);
+        res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+        res.setHeader('Content-Disposition', 'inline; filename="mawaid-calendar.ics"');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.send(ics);
+    });
+
+    app.get('/cal/:token/connect', (req, res) => {
+        const contact = db.getContactByCalendarToken(req.params.token);
+        if (!contact) {
+            return res.status(404).type('text/plain; charset=utf-8').send('رابط التقويم غير صالح أو تم إلغاء الاشتراك');
+        }
+        const rows = db.listActive(contact.jid);
+        const urls = calendar.getCalendarUrls(contact.calendar_token, req);
+        res.setHeader('Cache-Control', 'no-store');
+        res.type('text/html; charset=utf-8').send(calendar.renderConnectPage(contact, urls, rows.length));
+    });
+
     app.post('/api/subscribe', (req, res) => {
         return res.status(400).json({
             error: 'يجب تأكيد رقم الجوال عبر رمز التأكيد المرسل على واتساب أولًا',
@@ -422,6 +451,7 @@ function createServer() {
         const name = String((req.body && req.body.name) || '').trim().slice(0, 120);
         const rawPhone = String((req.body && req.body.phone) || '').trim();
         const rawPromo = String((req.body && req.body.promoCode) || '').trim();
+        const planTier = req.body && req.body.planTier === 'free' ? 'free' : 'pro';
         const acceptedTerms = Boolean(req.body && req.body.acceptedTerms);
         if (!acceptedTerms) {
             return res.status(400).json({
@@ -443,8 +473,27 @@ function createServer() {
             });
         }
 
+        const plan = db.getPlan();
+        if (planTier === 'free' && !plan.freeEnabled) {
+            return res.status(400).json({
+                error: 'الباقة المجانية غير متاحة حاليًا',
+                errorEn: 'The free trial plan is currently unavailable',
+            });
+        }
+
+        const jid = `${phone}@c.us`;
+        if (planTier === 'free') {
+            const existing = db.getContact(jid);
+            if (existing && existing.plan_tier === 'pro') {
+                return res.status(409).json({
+                    error: 'رقمك مشترك بالفعل في الباقة الاحترافية غير المحدودة',
+                    errorEn: 'Your number is already subscribed to the unlimited Pro plan',
+                });
+            }
+        }
+
         let promoRow = null;
-        if (rawPromo) {
+        if (planTier === 'pro' && rawPromo) {
             const check = validatePromo(rawPromo);
             if (!check.ok) {
                 return res.status(400).json({ error: check.error, errorEn: check.errorEn });
@@ -460,7 +509,6 @@ function createServer() {
             });
         }
 
-        const jid = `${phone}@c.us`;
         const now = Date.now();
         const prev = subscribeOtps.get(jid);
         if (prev) {
@@ -483,11 +531,15 @@ function createServer() {
         }
 
         const code = String(crypto.randomInt(100000, 1000000));
+        const tierLabel = planTier === 'free'
+            ? `الباقة المجانية (حتى ${plan.freeMaxAppointments} مواعيد)`
+            : 'الباقة الاحترافية غير المحدودة';
         const otpMessage = [
             '🔐 رمز تأكيد اشتراكك في منصة مواعيد:',
             `*${code}*`,
             '',
             `الاسم: ${name}`,
+            `الباقة: ${tierLabel}`,
             'الرمز صالح لمدة 5 دقائق.',
             'إذا لم تطلب الاشتراك، تجاهل هذه الرسالة ولن يتم تسجيل رقمك.',
         ].join('\n');
@@ -508,6 +560,7 @@ function createServer() {
             name,
             phone,
             jid,
+            planTier,
             promoCode: promoRow ? promoRow.code : '',
             acceptedTerms: true,
             expiresAt: now + OTP_TTL_MS,
@@ -521,6 +574,7 @@ function createServer() {
             ok: true,
             display: phone,
             name,
+            planTier,
             expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
             cooldownSeconds: Math.floor(OTP_COOLDOWN_MS / 1000),
         });
@@ -578,8 +632,10 @@ function createServer() {
             });
         }
 
+        const plan = db.getPlan();
+        const planTier = record.planTier === 'free' ? 'free' : 'pro';
         let promoRow = null;
-        if (record.promoCode) {
+        if (planTier === 'pro' && record.promoCode) {
             const check = validatePromo(record.promoCode);
             if (!check.ok) {
                 subscribeOtps.delete(jid);
@@ -588,11 +644,12 @@ function createServer() {
             promoRow = check.promo;
         }
 
-        const plan = db.getPlan();
-        const pricing = computePricing(plan, promoRow);
+        const pricing = planTier === 'free'
+            ? { basePrice: 0, directDiscountAmount: 0, afterDirectPrice: 0, promoDiscountAmount: 0, finalPrice: 0 }
+            : computePricing(plan, promoRow);
         const clientInfo = extractClientInfo(req);
         const streamSettings = db.getStreamPaySettings();
-        const requiresPayment = streampay.isConfigured(streamSettings) && pricing.finalPrice > 0;
+        const requiresPayment = planTier === 'pro' && streampay.isConfigured(streamSettings) && pricing.finalPrice > 0;
 
         if (requiresPayment) {
             const orderId = crypto.randomUUID();
@@ -641,6 +698,7 @@ function createServer() {
             return res.json({
                 ok: true,
                 paymentRequired: true,
+                planTier: 'pro',
                 orderId,
                 paymentUrl: checkout.paymentUrl,
                 currency: streamSettings.currency || 'SAR',
@@ -652,18 +710,25 @@ function createServer() {
         }
 
         subscribeOtps.delete(jid);
-        const { existed } = db.upsertContact(jid, record.name, true, {
+        const appointmentLimit = planTier === 'free' ? plan.freeMaxAppointments : null;
+        const { existed, calendarToken } = db.upsertContact(jid, record.name, true, {
             promoCode: promoRow ? promoRow.code : '',
             finalPrice: pricing.finalPrice,
+            planTier,
+            appointmentLimit,
         });
         if (promoRow) {
             db.incrementPromoUsage(promoRow.id);
         }
 
+        const logSource = planTier === 'free'
+            ? (existed ? 'free_resubscribe' : 'free_subscribe')
+            : (existed ? 'otp_resubscribe' : 'otp_subscribe');
+
         db.addActivityLog({
             action: 'add',
             actor: 'customer',
-            source: existed ? 'otp_resubscribe' : 'otp_subscribe',
+            source: logSource,
             jid,
             phone,
             name: record.name,
@@ -671,6 +736,8 @@ function createServer() {
             userAgent: clientInfo.userAgent,
             deviceFingerprint: clientInfo.deviceFingerprint,
             meta: {
+                planTier,
+                appointmentLimit,
                 finalPrice: pricing.finalPrice,
                 promoCode: promoRow ? promoRow.code : '',
                 acceptedTerms: true,
@@ -687,17 +754,28 @@ function createServer() {
             },
         });
 
-        const welcomeMessage = [
-            `✅ أهلًا ${record.name}! تم تأكيد اشتراكك في منصة مواعيد بنجاح.`,
-            '',
-            'يمكنك الآن إرسال مواعيدك هنا مباشرة (نصًا أو صورة أو PDF) وسأقوم بتسجيلها وتذكيرك بها تلقائيًا.',
-            'أرسل "مساعدة" في أي وقت لمعرفة الأوامر السريعة.',
-        ].join('\n');
+        const calUrls = calendar.getCalendarUrls(calendarToken, req);
+        const welcomeMessage = planTier === 'free'
+            ? [
+                `✅ أهلًا ${record.name}! تم تفعيل *الباقة المجانية التجريبية* (حتى ${appointmentLimit} مواعيد) بنجاح.`,
+                '',
+                'جرّب الآن وأرسل موعدك هنا (نصًا أو رسالة صوتية أو صورة أو PDF) وسيسجّله الوكيل الذكي ويذكّرك به تلقائيًا.',
+                `🗓 لربط جدول مواعيدك الخاص بتقويم جوالك أو جهازك:\n${calUrls.connectUrl}`,
+            ].join('\n')
+            : [
+                `✅ أهلًا ${record.name}! تم تأكيد اشتراكك في منصة مواعيد بنجاح.`,
+                '',
+                'يمكنك الآن إرسال مواعيدك هنا مباشرة (نصًا أو رسالة صوتية أو صورة أو PDF) وسأقوم بتسجيلها وتذكيرك بها تلقائيًا.',
+                `🗓 لربط جدول مواعيدك الخاص بتقويم جوالك أو جهازك:\n${calUrls.connectUrl}`,
+            ].join('\n');
         messenger.send(jid, welcomeMessage).catch(() => {});
 
         res.json({
             ok: true,
             paymentRequired: false,
+            planTier,
+            appointmentLimit,
+            calendarConnectUrl: calUrls.connectUrl,
             alreadyRegistered: existed,
             jid,
             display: phone,
@@ -1104,6 +1182,8 @@ function createServer() {
                 name: c.name || '',
                 promoCode: c.promo_code || '',
                 finalPrice: c.final_price != null ? Number(c.final_price) : null,
+                planTier: c.plan_tier === 'free' ? 'free' : 'pro',
+                appointmentLimit: c.appointment_limit != null ? Number(c.appointment_limit) : null,
                 total: Number(s.total || 0),
                 active: Number(s.active || 0),
                 nextAt: s.next_at ? Number(s.next_at) : null,
@@ -1116,7 +1196,7 @@ function createServer() {
 
     app.get('/api/admin/plan', requireAuth, (req, res) => {
         const plan = db.getPlan();
-        res.json({ plan, pricing: computePricing(plan, null) });
+        res.json({ plan, pricing: computePricing(plan, null), defaults: db.defaultPlan() });
     });
 
     app.get('/api/admin/sender', requireAuth, (req, res) => {
@@ -1365,6 +1445,12 @@ function createServer() {
             return fallback;
         };
 
+        const freeEnabled = body.freeEnabled !== undefined ? Boolean(body.freeEnabled) : current.freeEnabled;
+        const freeMaxAppointments = Math.min(
+            100,
+            Math.max(1, parseInt(body.freeMaxAppointments !== undefined ? body.freeMaxAppointments : current.freeMaxAppointments, 10) || 3),
+        );
+
         const updated = db.savePlan({
             nameAr: String(body.nameAr || current.nameAr).trim().slice(0, 80) || current.nameAr,
             nameEn: String(body.nameEn || current.nameEn).trim().slice(0, 80) || current.nameEn,
@@ -1377,6 +1463,14 @@ function createServer() {
             directDiscountLabelEn: String(body.directDiscountLabelEn || '').trim().slice(0, 60),
             featuresAr: parseFeatures(body.featuresAr, current.featuresAr),
             featuresEn: parseFeatures(body.featuresEn, current.featuresEn),
+            freeEnabled,
+            freeMaxAppointments,
+            freeNameAr: String(body.freeNameAr || current.freeNameAr).trim().slice(0, 80) || current.freeNameAr,
+            freeNameEn: String(body.freeNameEn || current.freeNameEn).trim().slice(0, 80) || current.freeNameEn,
+            freeDescAr: String(body.freeDescAr || current.freeDescAr).trim().slice(0, 220) || current.freeDescAr,
+            freeDescEn: String(body.freeDescEn || current.freeDescEn).trim().slice(0, 220) || current.freeDescEn,
+            freeFeaturesAr: parseFeatures(body.freeFeaturesAr, current.freeFeaturesAr),
+            freeFeaturesEn: parseFeatures(body.freeFeaturesEn, current.freeFeaturesEn),
         });
         res.json({ ok: true, plan: updated, pricing: computePricing(updated, null) });
     });

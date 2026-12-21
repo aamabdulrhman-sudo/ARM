@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>لوحة المشرف — مواعيد</title>
-    <link rel="stylesheet" href="/style.css?v=20261221c">
-    <script src="/i18n.js?v=20261221c"></script>
+    <link rel="stylesheet" href="/style.css?v=20261221d">
+    <script src="/i18n.js?v=20261221d"></script>
 </head>
 <body>
     <header class="topbar">
@@ -285,9 +285,52 @@
                     <div id="planPreviewPrice" style="font-size:18px; font-weight:800; color:var(--green);"></div>
                 </div>
 
+                <!-- إعدادات الباقة المجانية التجريبية -->
+                <div class="sp-section" style="margin-top:16px; margin-bottom:12px;">
+                    <div class="sp-section-head">
+                        <div class="sp-section-title" data-i18n="planFreeSectionTitle">إعدادات الباقة المجانية التجريبية</div>
+                    </div>
+                    <div class="sp-grid-2">
+                        <div>
+                            <label for="planFreeEnabled" data-i18n="planFreeEnableLabel">حالة الباقة المجانية</label>
+                            <select id="planFreeEnabled">
+                                <option value="true" data-i18n="planFreeEnableOn">مفعّلة (تظهر للزوار بجانب الباقة المدفوعة)</option>
+                                <option value="false" data-i18n="planFreeEnableOff">معطّلة (الباقة المدفوعة فقط)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="planFreeMax" data-i18n="planFreeLimitLabel">الحد الأقصى للمواعيد في الباقة المجانية</label>
+                            <input type="number" id="planFreeMax" min="1" max="100" step="1" value="3">
+                        </div>
+                    </div>
+                    <div class="sp-grid-2" style="margin-top:10px;">
+                        <div>
+                            <label for="planFreeNameAr" data-i18n="planFreeNameArLabel">عنوان الباقة المجانية (عربي)</label>
+                            <input type="text" id="planFreeNameAr" maxlength="80">
+                        </div>
+                        <div>
+                            <label for="planFreeNameEn" data-i18n="planFreeNameEnLabel">عنوان الباقة المجانية (إنجليزي)</label>
+                            <input type="text" id="planFreeNameEn" maxlength="80" dir="ltr">
+                        </div>
+                    </div>
+                    <div class="sp-grid-2" style="margin-top:10px;">
+                        <div>
+                            <label for="planFreeDescAr" data-i18n="planFreeDescArLabel">وصف الباقة المجانية (عربي)</label>
+                            <input type="text" id="planFreeDescAr" maxlength="220">
+                        </div>
+                        <div>
+                            <label for="planFreeDescEn" data-i18n="planFreeDescEnLabel">وصف الباقة المجانية (إنجليزي)</label>
+                            <input type="text" id="planFreeDescEn" maxlength="220" dir="ltr">
+                        </div>
+                    </div>
+                </div>
+
                 <div class="error-box" id="planError" style="display:none"></div>
                 <div class="success-box" id="planSuccess" style="display:none" data-i18n="planSavedOk">✅ تم حفظ إعدادات الباقة وتحديث الصفحة الرئيسية.</div>
-                <button type="submit" class="btn btn-sm" id="planSaveBtn" style="margin-top:16px;" data-i18n="planSaveBtn">حفظ تعديلات الباقة</button>
+                <div class="wa-actions" style="margin-top:16px;">
+                    <button type="submit" class="btn btn-sm" id="planSaveBtn" data-i18n="planSaveBtn">حفظ تعديلات الباقة</button>
+                    <button type="button" class="btn btn-sm btn-outline" id="planFillCopyBtn" data-i18n="planFillCopyBtn">تعبئة النص التسويقي الجذاب المقترح</button>
+                </div>
             </form>
         </div>
 
@@ -619,8 +662,15 @@
                 const tdName = document.createElement('td');
                 tdName.textContent = r.name || '—';
                 const tdSub = document.createElement('td');
-                if (r.finalPrice != null) {
-                    tdSub.textContent = fmtMoney(r.finalPrice) + ' ' + cur;
+                const tierBadge = document.createElement('span');
+                tierBadge.className = 'badge ' + (r.planTier === 'free' ? 'past' : 'active');
+                tierBadge.style.marginInlineEnd = '6px';
+                tierBadge.textContent = r.planTier === 'free'
+                    ? I18N.t('tierFreeTag', { limit: r.appointmentLimit || 3 })
+                    : I18N.t('tierProTag');
+                tdSub.appendChild(tierBadge);
+                if (r.planTier !== 'free' && r.finalPrice != null) {
+                    tdSub.appendChild(document.createTextNode(fmtMoney(r.finalPrice) + ' ' + cur));
                     if (r.promoCode) {
                         const codeBadge = document.createElement('span');
                         codeBadge.className = 'badge info';
@@ -628,8 +678,6 @@
                         codeBadge.textContent = r.promoCode;
                         tdSub.appendChild(codeBadge);
                     }
-                } else {
-                    tdSub.textContent = '—';
                 }
                 const tdActive = document.createElement('td');
                 tdActive.innerHTML = '<span class="badge active"></span>';
@@ -700,6 +748,8 @@
             }
         }
 
+        let lastPlanDefaults = null;
+
         function loadPlan() {
             fetch('/api/admin/plan')
                 .then((r) => {
@@ -709,6 +759,7 @@
                 .then((data) => {
                     if (!data || !data.plan) return;
                     const p = data.plan;
+                    lastPlanDefaults = data.defaults || null;
                     document.getElementById('planBasePrice').value = p.basePrice;
                     document.getElementById('planDiscountType').value = p.directDiscountType || 'none';
                     document.getElementById('planDiscountVal').value = p.directDiscountValue || 0;
@@ -720,10 +771,32 @@
                     document.getElementById('planPeriodEn').value = p.periodEn || '';
                     document.getElementById('planFeaturesAr').value = (p.featuresAr || []).join('\n');
                     document.getElementById('planFeaturesEn').value = (p.featuresEn || []).join('\n');
+                    document.getElementById('planFreeEnabled').value = p.freeEnabled ? 'true' : 'false';
+                    document.getElementById('planFreeMax').value = p.freeMaxAppointments || 3;
+                    document.getElementById('planFreeNameAr').value = p.freeNameAr || '';
+                    document.getElementById('planFreeNameEn').value = p.freeNameEn || '';
+                    document.getElementById('planFreeDescAr').value = p.freeDescAr || '';
+                    document.getElementById('planFreeDescEn').value = p.freeDescEn || '';
                     updatePlanPreview();
                 })
                 .catch(() => {});
         }
+
+        document.getElementById('planFillCopyBtn').addEventListener('click', () => {
+            if (!lastPlanDefaults) return;
+            const d = lastPlanDefaults;
+            document.getElementById('planNameAr').value = d.nameAr;
+            document.getElementById('planNameEn').value = d.nameEn;
+            document.getElementById('planPeriodAr').value = d.periodAr;
+            document.getElementById('planPeriodEn').value = d.periodEn;
+            document.getElementById('planFeaturesAr').value = (d.featuresAr || []).join('\n');
+            document.getElementById('planFeaturesEn').value = (d.featuresEn || []).join('\n');
+            document.getElementById('planFreeNameAr').value = d.freeNameAr;
+            document.getElementById('planFreeNameEn').value = d.freeNameEn;
+            document.getElementById('planFreeDescAr').value = d.freeDescAr;
+            document.getElementById('planFreeDescEn').value = d.freeDescEn;
+            updatePlanPreview();
+        });
 
         ['planBasePrice', 'planDiscountType', 'planDiscountVal'].forEach((id) => {
             document.getElementById(id).addEventListener('input', updatePlanPreview);
@@ -756,6 +829,12 @@
                         periodEn: document.getElementById('planPeriodEn').value.trim(),
                         featuresAr: document.getElementById('planFeaturesAr').value,
                         featuresEn: document.getElementById('planFeaturesEn').value,
+                        freeEnabled: document.getElementById('planFreeEnabled').value === 'true',
+                        freeMaxAppointments: Number(document.getElementById('planFreeMax').value || 3),
+                        freeNameAr: document.getElementById('planFreeNameAr').value.trim(),
+                        freeNameEn: document.getElementById('planFreeNameEn').value.trim(),
+                        freeDescAr: document.getElementById('planFreeDescAr').value.trim(),
+                        freeDescEn: document.getElementById('planFreeDescEn').value.trim(),
                     }),
                 });
                 if (res.status === 401) { location.href = '/login'; return; }
