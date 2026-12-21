@@ -82,7 +82,7 @@ function buildSystemInstruction(subscriberName, senderName, customInstructions) 
         '   - إذا كان التاريخ واضحًا استدعِ create_appointment مباشرة. إذا لم يُذكر وقت محدد فاجعل الوقت الافتراضي 09:00 صباحًا بتوقيت الرياض.',
         '   - إذا احتوى الصوت أو الصورة أو PDF على أكثر من موعد، استدعِ create_appointment لكل موعد منها.',
         '   - إذا غاب التاريخ أو كان غامضًا، اسأل المستخدم بلطف متى يريد تسجيله (وتذكّر العنوان في المحادثة).',
-        '   - إذا أعادت الأداة quota_exceeded=true (انتهى حد الباقة المجانية)، أخبر المشترك بلطف وتشجيع أنه استمتع بمواعيده المجانية الكاملة، وأرسل له رابط الترقية للباقة الاحترافية غير المحدودة (upgrade_url) ليكمل بدون حدود.',
+        '   - إذا أعادت الأداة subscription_expired=true (انتهت مدة الباقة أو فترة التجربة)، أخبر المشترك بلطف وتشجيع أن مدة اشتراكه انتهت، وأرسل له رابط التجديد/الاشتراك (upgrade_url) ليكمل الاستفادة بدون انقطاع.',
         '4. عند السؤال عن المواعيد (مثل: وش عندي اليوم / بكرة / هذا الأسبوع / الشهر الجاي) استدعِ list_appointments أولًا ولا تخمّن أبدًا.',
         '5. عند طلب تعديل أو تأجيل أو حذف موعد بالاسم أو الوصف، استدعِ list_appointments أولًا لمعرفة رقم الموعد (id) الدقيق ثم نفّذ update_appointment أو delete_appointment.',
         '6. إذا طلب المشترك ربط جدول مواعيده مع تقويم الجوال (آيفون، أندرويد، Google Calendar، Outlook، أو أي جهاز) استدعِ get_calendar_link فورًا، وأعطِه رابط صفحة الربط المباشر (connect_url) ورابط الاشتراك (ics_url)، وأكّد له أن هذا التقويم خاص به وحده ولا يتداخل مع أي مشترك آخر ويتحدث تلقائيًا مع كل موعد جديد.',
@@ -213,17 +213,16 @@ function executeTool(jid, name, args = {}) {
     }
 
     if (name === 'create_appointment') {
-        const quota = db.checkAppointmentQuota(jid);
-        if (!quota.allowed) {
+        const subStatus = db.checkSubscriptionStatus(jid);
+        if (!subStatus.active) {
             const baseUrl = calendar.getEffectiveBaseUrl();
             return {
                 ok: false,
-                quota_exceeded: true,
-                tier: quota.tier,
-                used: quota.used,
-                limit: quota.limit,
+                subscription_expired: true,
+                tier: subStatus.tier,
+                plan_name: subStatus.planName,
                 upgrade_url: `${baseUrl}/#subscribe`,
-                error: `وصلت للحد الأقصى في الباقة المجانية (${quota.limit} مواعيد). قم بالترقية للباقة الاحترافية غير المحدودة عبر ${baseUrl}/#subscribe`,
+                error: `انتهت مدة اشتراكك في «${subStatus.planName}». يمكنك التجديد أو اختيار باقة مناسبة عبر ${baseUrl}/#subscribe`,
             };
         }
         const title = String(args.title || 'موعد').trim().slice(0, 200) || 'موعد';
@@ -235,7 +234,6 @@ function executeTool(jid, name, args = {}) {
         const now = Date.now();
         const next = slots.find((s) => s.at.getTime() > now) || null;
         const id = db.addAppointment(jid, title, eventAt.getTime(), next ? next.stage : 2, next ? next.at.getTime() : null);
-        const updatedQuota = db.checkAppointmentQuota(jid);
         return {
             ok: true,
             id,
@@ -243,8 +241,8 @@ function executeTool(jid, name, args = {}) {
             gregorian: dates.formatDateTime(eventAt),
             hijri: dates.formatHijri(eventAt) || '',
             reminders_scheduled: next ? 'تذكير يوم قبل الموعد وصباح يومه' : 'الموعد قريب جدًا (أقل من وقت التذكير التلقائي)',
-            tier: updatedQuota.tier,
-            remaining_free_appointments: updatedQuota.remaining,
+            tier: subStatus.tier,
+            days_left: subStatus.daysLeft,
         };
     }
 

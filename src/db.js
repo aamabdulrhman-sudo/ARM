@@ -94,6 +94,30 @@ function init() {
             created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_chat_history_jid ON chat_history(chat_jid, id DESC);
+        CREATE TABLE IF NOT EXISTS subscription_plans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            slug TEXT NOT NULL UNIQUE,
+            name_ar TEXT NOT NULL,
+            name_en TEXT NOT NULL DEFAULT '',
+            tagline_ar TEXT NOT NULL DEFAULT '',
+            tagline_en TEXT NOT NULL DEFAULT '',
+            badge_ar TEXT NOT NULL DEFAULT '',
+            badge_en TEXT NOT NULL DEFAULT '',
+            base_price REAL NOT NULL DEFAULT 0,
+            direct_discount_type TEXT NOT NULL DEFAULT 'none' CHECK (direct_discount_type IN ('none', 'percent', 'fixed')),
+            direct_discount_value REAL NOT NULL DEFAULT 0,
+            direct_discount_label_ar TEXT NOT NULL DEFAULT '',
+            direct_discount_label_en TEXT NOT NULL DEFAULT '',
+            duration_value INTEGER NOT NULL DEFAULT 1,
+            duration_unit TEXT NOT NULL DEFAULT 'months' CHECK (duration_unit IN ('days', 'weeks', 'months', 'years')),
+            features_ar TEXT NOT NULL DEFAULT '[]',
+            features_en TEXT NOT NULL DEFAULT '[]',
+            is_featured INTEGER NOT NULL DEFAULT 0,
+            active INTEGER NOT NULL DEFAULT 1,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
     `);
 
     const contactCols = new Set(db.prepare('PRAGMA table_info(contacts)').all().map((c) => c.name));
@@ -112,7 +136,36 @@ function init() {
     if (!contactCols.has('calendar_token')) {
         db.exec("ALTER TABLE contacts ADD COLUMN calendar_token TEXT NOT NULL DEFAULT ''");
     }
+    if (!contactCols.has('plan_id')) {
+        db.exec('ALTER TABLE contacts ADD COLUMN plan_id INTEGER');
+    }
+    if (!contactCols.has('plan_name')) {
+        db.exec("ALTER TABLE contacts ADD COLUMN plan_name TEXT NOT NULL DEFAULT ''");
+    }
+    if (!contactCols.has('subscription_started_at')) {
+        db.exec('ALTER TABLE contacts ADD COLUMN subscription_started_at INTEGER');
+    }
+    if (!contactCols.has('subscription_expires_at')) {
+        db.exec('ALTER TABLE contacts ADD COLUMN subscription_expires_at INTEGER');
+    }
+    if (!contactCols.has('free_trial_used')) {
+        db.exec('ALTER TABLE contacts ADD COLUMN free_trial_used INTEGER NOT NULL DEFAULT 0');
+    }
     db.exec('CREATE INDEX IF NOT EXISTS idx_contacts_cal_token ON contacts(calendar_token)');
+
+    const orderCols = new Set(db.prepare('PRAGMA table_info(payment_orders)').all().map((c) => c.name));
+    if (!orderCols.has('plan_id')) {
+        db.exec('ALTER TABLE payment_orders ADD COLUMN plan_id INTEGER');
+    }
+    if (!orderCols.has('plan_name')) {
+        db.exec("ALTER TABLE payment_orders ADD COLUMN plan_name TEXT NOT NULL DEFAULT ''");
+    }
+    if (!orderCols.has('duration_value')) {
+        db.exec('ALTER TABLE payment_orders ADD COLUMN duration_value INTEGER NOT NULL DEFAULT 1');
+    }
+    if (!orderCols.has('duration_unit')) {
+        db.exec("ALTER TABLE payment_orders ADD COLUMN duration_unit TEXT NOT NULL DEFAULT 'months'");
+    }
 
     // Backfill private calendar tokens for any existing subscribers
     const missingTokens = db.prepare("SELECT jid FROM contacts WHERE calendar_token = '' OR calendar_token IS NULL").all();
@@ -120,6 +173,8 @@ function init() {
         const tok = crypto.randomBytes(24).toString('hex');
         db.prepare('UPDATE contacts SET calendar_token = ? WHERE jid = ?').run(tok, row.jid);
     }
+
+    seedDefaultPlansIfEmpty();
 
     const logCols = new Set(db.prepare('PRAGMA table_info(activity_logs)').all().map((c) => c.name));
     if (!logCols.has('ip')) {
@@ -244,29 +299,110 @@ function setOwner(username, passwordHash) {
     `).run(username, passwordHash, Date.now());
 }
 
+function computeExpiryMs(startMs, durationValue, durationUnit) {
+    const val = Math.max(1, parseInt(durationValue, 10) || 1);
+    const d = new Date(Number(startMs) || Date.now());
+    switch (String(durationUnit || 'months').toLowerCase()) {
+        case 'days':
+            d.setDate(d.getDate() + val);
+            break;
+        case 'weeks':
+            d.setDate(d.getDate() + val * 7);
+            break;
+        case 'years':
+            d.setFullYear(d.getFullYear() + val);
+            break;
+        case 'months':
+        default:
+            d.setMonth(d.getMonth() + val);
+            break;
+    }
+    return d.getTime();
+}
+
+function formatDurationAr(val, unit) {
+    const n = Math.max(1, parseInt(val, 10) || 1);
+    if (unit === 'days') {
+        if (n === 1) return 'يوم واحد';
+        if (n === 2) return 'يومان';
+        if (n <= 10) return `${n} أيام`;
+        return `${n} يومًا`;
+    }
+    if (unit === 'weeks') {
+        if (n === 1) return 'أسبوع واحد';
+        if (n === 2) return 'أسبوعان';
+        if (n <= 10) return `${n} أسابيع`;
+        return `${n} أسبوعًا`;
+    }
+    if (unit === 'years') {
+        if (n === 1) return 'سنة كاملة';
+        if (n === 2) return 'سنتان';
+        if (n <= 10) return `${n} سنوات`;
+        return `${n} سنة`;
+    }
+    if (n === 1) return 'شهر واحد';
+    if (n === 2) return 'شهران';
+    if (n <= 10) return `${n} أشهر`;
+    return `${n} شهرًا`;
+}
+
+function formatDurationEn(val, unit) {
+    const n = Math.max(1, parseInt(val, 10) || 1);
+    const map = {
+        days: n === 1 ? '1 day' : `${n} days`,
+        weeks: n === 1 ? '1 week' : `${n} weeks`,
+        months: n === 1 ? '1 month' : `${n} months`,
+        years: n === 1 ? '1 year' : `${n} years`,
+    };
+    return map[unit] || map.months;
+}
+
 function upsertContact(jid, name, overwriteName = false, extra = null) {
     const cleanName = String(name || '').trim().slice(0, 120);
     const promoCode = extra && extra.promoCode ? String(extra.promoCode).trim().toUpperCase().slice(0, 40) : '';
     const finalPrice = extra && Number.isFinite(Number(extra.finalPrice)) ? Number(extra.finalPrice) : null;
     const planTier = extra && extra.planTier === 'free' ? 'free' : 'pro';
-    const appointmentLimit = planTier === 'free'
-        ? Math.max(1, parseInt(extra && extra.appointmentLimit != null ? extra.appointmentLimit : 3, 10) || 3)
-        : null;
-    const existing = db.prepare('SELECT jid, calendar_token FROM contacts WHERE jid = ?').get(jid);
+    const planId = extra && Number.isFinite(Number(extra.planId)) ? Number(extra.planId) : null;
+    const planName = extra && extra.planName ? String(extra.planName).trim().slice(0, 120) : '';
+    const existing = db.prepare('SELECT jid, calendar_token, subscription_expires_at, plan_tier, free_trial_used FROM contacts WHERE jid = ?').get(jid);
     const calToken = (existing && existing.calendar_token) || crypto.randomBytes(24).toString('hex');
+    const now = Date.now();
+
+    let startedAt = now;
+    let expiresAt = null;
+    if (extra && extra.durationValue && extra.durationUnit) {
+        const currentExp = existing && existing.subscription_expires_at ? Number(existing.subscription_expires_at) : 0;
+        const baseStart = (planTier === 'pro' && existing && existing.plan_tier === 'pro' && currentExp > now)
+            ? currentExp
+            : now;
+        expiresAt = computeExpiryMs(baseStart, extra.durationValue, extra.durationUnit);
+    } else if (extra && Number.isFinite(Number(extra.expiresAt))) {
+        expiresAt = Number(extra.expiresAt);
+    }
+
+    const freeTrialUsed = (existing && existing.free_trial_used) || (planTier === 'free' ? 1 : 0);
+
     if (overwriteName) {
         db.prepare(`
-            INSERT INTO contacts (jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit, calendar_token)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO contacts (
+                jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit,
+                calendar_token, plan_id, plan_name, subscription_started_at, subscription_expires_at, free_trial_used
+            )
+            VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(jid) DO UPDATE SET
                 name = CASE WHEN excluded.name != '' THEN excluded.name ELSE contacts.name END,
                 updated_at = excluded.updated_at,
                 promo_code = excluded.promo_code,
                 final_price = excluded.final_price,
                 plan_tier = excluded.plan_tier,
-                appointment_limit = excluded.appointment_limit,
-                calendar_token = CASE WHEN contacts.calendar_token != '' THEN contacts.calendar_token ELSE excluded.calendar_token END
-        `).run(jid, cleanName, Date.now(), promoCode, finalPrice, planTier, appointmentLimit, calToken);
+                appointment_limit = NULL,
+                calendar_token = CASE WHEN contacts.calendar_token != '' THEN contacts.calendar_token ELSE excluded.calendar_token END,
+                plan_id = excluded.plan_id,
+                plan_name = excluded.plan_name,
+                subscription_started_at = excluded.subscription_started_at,
+                subscription_expires_at = excluded.subscription_expires_at,
+                free_trial_used = CASE WHEN contacts.free_trial_used = 1 OR excluded.free_trial_used = 1 THEN 1 ELSE 0 END
+        `).run(jid, cleanName, now, promoCode, finalPrice, planTier, calToken, planId, planName, startedAt, expiresAt, freeTrialUsed);
     } else {
         db.prepare(`
             INSERT INTO contacts (jid, name, updated_at, plan_tier, appointment_limit, calendar_token)
@@ -275,9 +411,9 @@ function upsertContact(jid, name, overwriteName = false, extra = null) {
                 name = CASE WHEN contacts.name = '' AND excluded.name != '' THEN excluded.name ELSE contacts.name END,
                 updated_at = excluded.updated_at,
                 calendar_token = CASE WHEN contacts.calendar_token != '' THEN contacts.calendar_token ELSE excluded.calendar_token END
-        `).run(jid, cleanName, Date.now(), calToken);
+        `).run(jid, cleanName, now, calToken);
     }
-    return { existed: Boolean(existing), calendarToken: calToken };
+    return { existed: Boolean(existing), calendarToken: calToken, expiresAt };
 }
 
 function normalizeDigits(raw) {
@@ -298,13 +434,21 @@ function normalizePhone(raw) {
 }
 
 function getContact(jid) {
-    return db.prepare('SELECT jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit, calendar_token FROM contacts WHERE jid = ?').get(jid) || null;
+    return db.prepare(`
+        SELECT jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit,
+               calendar_token, plan_id, plan_name, subscription_started_at, subscription_expires_at, free_trial_used
+        FROM contacts WHERE jid = ?
+    `).get(jid) || null;
 }
 
 function getContactByCalendarToken(token) {
     const clean = String(token || '').trim();
     if (!/^[a-f0-9]{24,64}$/i.test(clean)) return null;
-    return db.prepare('SELECT jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit, calendar_token FROM contacts WHERE calendar_token = ?').get(clean) || null;
+    return db.prepare(`
+        SELECT jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit,
+               calendar_token, plan_id, plan_name, subscription_started_at, subscription_expires_at, free_trial_used
+        FROM contacts WHERE calendar_token = ?
+    `).get(clean) || null;
 }
 
 function ensureCalendarToken(jid) {
@@ -316,22 +460,45 @@ function ensureCalendarToken(jid) {
     return tok;
 }
 
-function checkAppointmentQuota(jid) {
+function hasUsedFreeTrial(jid) {
+    const contact = getContactByJidOrPhone(jid);
+    if (contact && contact.free_trial_used) return true;
+    const row = db.prepare(`
+        SELECT id FROM activity_logs
+        WHERE jid = ? AND source IN ('free_subscribe', 'free_resubscribe')
+        LIMIT 1
+    `).get(String(jid || ''));
+    return Boolean(row);
+}
+
+function checkSubscriptionStatus(jid, nowMs = Date.now()) {
     const contact = getContactByJidOrPhone(jid);
     if (!contact) {
-        return { allowed: false, used: 0, limit: 0, remaining: 0, tier: 'none' };
+        return { subscribed: false, active: false, expired: false, expiresAt: null, daysLeft: null, tier: 'none', planName: '' };
     }
+    const expiresAt = contact.subscription_expires_at != null ? Number(contact.subscription_expires_at) : null;
     const tier = contact.plan_tier === 'free' ? 'free' : 'pro';
-    const limit = tier === 'free' && contact.appointment_limit != null
-        ? Math.max(1, Number(contact.appointment_limit))
-        : null;
-    const row = db.prepare("SELECT COUNT(*) AS c FROM appointments WHERE chat_jid = ? AND status != 'cancelled'").get(contact.jid);
-    const used = Number((row && row.c) || 0);
-    if (limit === null) {
-        return { allowed: true, used, limit: null, remaining: null, tier };
+    const planName = contact.plan_name || (tier === 'free' ? 'الباقة المجانية التجريبية' : 'الباقة الاحترافية');
+    if (expiresAt === null) {
+        return { subscribed: true, active: true, expired: false, expiresAt: null, daysLeft: null, tier, planName };
     }
-    const remaining = Math.max(0, limit - used);
-    return { allowed: used < limit, used, limit, remaining, tier };
+    const expired = nowMs > expiresAt;
+    const daysLeft = expired ? 0 : Math.max(1, Math.ceil((expiresAt - nowMs) / (24 * 60 * 60 * 1000)));
+    return { subscribed: true, active: !expired, expired, expiresAt, daysLeft, tier, planName };
+}
+
+function checkAppointmentQuota(jid) {
+    const st = checkSubscriptionStatus(jid);
+    return {
+        allowed: st.active,
+        expired: st.expired,
+        expiresAt: st.expiresAt,
+        daysLeft: st.daysLeft,
+        tier: st.tier,
+        planName: st.planName,
+        limit: null,
+        remaining: null,
+    };
 }
 
 function getContactByJidOrPhone(rawJidOrPhone) {
@@ -354,7 +521,11 @@ function isSubscribed(rawJidOrPhone) {
 }
 
 function getContacts() {
-    return db.prepare('SELECT jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit, calendar_token FROM contacts ORDER BY updated_at DESC').all();
+    return db.prepare(`
+        SELECT jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit,
+               calendar_token, plan_id, plan_name, subscription_started_at, subscription_expires_at, free_trial_used
+        FROM contacts ORDER BY updated_at DESC
+    `).all();
 }
 
 function deleteContact(jid) {
@@ -485,6 +656,254 @@ function getPlan() {
 function savePlan(plan) {
     setSetting('subscription_plan', JSON.stringify(plan));
     return getPlan();
+}
+
+function parsePlanRow(row) {
+    if (!row) return null;
+    let featuresAr = [];
+    let featuresEn = [];
+    try { featuresAr = JSON.parse(row.features_ar || '[]'); } catch {}
+    try { featuresEn = JSON.parse(row.features_en || '[]'); } catch {}
+    const durationValue = Math.max(1, parseInt(row.duration_value, 10) || 1);
+    const durationUnit = ['days', 'weeks', 'months', 'years'].includes(row.duration_unit) ? row.duration_unit : 'months';
+    return {
+        id: Number(row.id),
+        slug: row.slug,
+        nameAr: row.name_ar,
+        nameEn: row.name_en || row.name_ar,
+        taglineAr: row.tagline_ar || '',
+        taglineEn: row.tagline_en || row.tagline_ar || '',
+        badgeAr: row.badge_ar || '',
+        badgeEn: row.badge_en || row.badge_ar || '',
+        basePrice: Number(row.base_price || 0),
+        directDiscountType: ['none', 'percent', 'fixed'].includes(row.direct_discount_type) ? row.direct_discount_type : 'none',
+        directDiscountValue: Number(row.direct_discount_value || 0),
+        directDiscountLabelAr: row.direct_discount_label_ar || '',
+        directDiscountLabelEn: row.direct_discount_label_en || '',
+        durationValue,
+        durationUnit,
+        durationLabelAr: formatDurationAr(durationValue, durationUnit),
+        durationLabelEn: formatDurationEn(durationValue, durationUnit),
+        featuresAr: Array.isArray(featuresAr) ? featuresAr : [],
+        featuresEn: Array.isArray(featuresEn) ? featuresEn : [],
+        isFeatured: Boolean(row.is_featured),
+        active: Boolean(row.active),
+        sortOrder: Number(row.sort_order || 0),
+        isFree: Number(row.base_price || 0) <= 0,
+        createdAt: Number(row.created_at || 0),
+        updatedAt: Number(row.updated_at || 0),
+    };
+}
+
+function defaultSeedPlans() {
+    const legacy = getPlan();
+    const monthlyPrice = Number.isFinite(Number(legacy.basePrice)) && Number(legacy.basePrice) > 0
+        ? Number(legacy.basePrice)
+        : 29;
+    return [
+        {
+            slug: 'free-trial-3m',
+            nameAr: 'باقة التجربة المجانية',
+            nameEn: 'Free Trial Plan',
+            taglineAr: 'جرّب وكيلك الذكي ومزامنة التقويم بدون بطاقة بنكية وبدون أي التزام — وقرّر بعد ما تعيش التجربة بنفسك.',
+            taglineEn: 'Experience your 24/7 AI Agent & private calendar sync with zero card required.',
+            badgeAr: 'تجربة مجانية — 3 أشهر',
+            badgeEn: 'Free Trial — 3 Months',
+            basePrice: 0,
+            directDiscountType: 'none',
+            directDiscountValue: 0,
+            directDiscountLabelAr: '',
+            directDiscountLabelEn: '',
+            durationValue: 3,
+            durationUnit: 'months',
+            featuresAr: [
+                'مواعيد غير محدودة طوال فترة التجربة (3 أشهر كاملة)',
+                'وكيل ذكي يفهم النص والرسائل الصوتية والصور وملفات PDF',
+                'ربط تقويمك الخاص بجوالك (آيفون / أندرويد / Google / Outlook)',
+                'تذكير تلقائي مزدوج بالتاريخين الميلادي والهجري — بدون بطاقة بنكية',
+            ],
+            featuresEn: [
+                'Unlimited appointments throughout your full 3-month trial',
+                'AI Agent for text, voice notes, images & PDFs',
+                'Private personal calendar sync (Apple / Google / Outlook)',
+                'Double Gregorian & Hijri reminders — no card needed',
+            ],
+            isFeatured: false,
+            active: true,
+            sortOrder: 1,
+        },
+        {
+            slug: 'pro-monthly',
+            nameAr: 'الباقة الاحترافية الشهرية',
+            nameEn: 'Monthly Pro Plan',
+            taglineAr: 'استثمار أقل من ريال في اليوم يمنحك راحة بال كاملة — وداعًا لنسيان موعد طبيب أو اجتماع أو رحلة مهمة.',
+            taglineEn: 'Less than 1 SAR/day for complete peace of mind — never miss an appointment again.',
+            badgeAr: 'الأكثر اختيارًا',
+            badgeEn: 'Most Popular',
+            basePrice: monthlyPrice,
+            directDiscountType: legacy.directDiscountType || 'none',
+            directDiscountValue: Number(legacy.directDiscountValue || 0),
+            directDiscountLabelAr: legacy.directDiscountLabelAr || '',
+            directDiscountLabelEn: legacy.directDiscountLabelEn || '',
+            durationValue: 1,
+            durationUnit: 'months',
+            featuresAr: [
+                'مواعيد غير محدودة واستخدام كامل للوكيل الذكي 24/7',
+                'يفهم لهجتك ورسائلك الصوتية والصور وتذاكر الطيران وملفات PDF في ثوانٍ',
+                'تقويم خاص ومستقل يتزامن تلقائيًا مع كل أجهزتك بدون تداخل',
+                'تذكير ذكي مزدوج (قبل الموعد بيوم وصباح يومه) ميلادي وهجري',
+                'تعديل وتأجيل وحذف واستعراض جدولك برسالة عابرة داخل واتساب',
+            ],
+            featuresEn: [
+                'Unlimited appointments & 24/7 AI Agent access',
+                'Understands voice notes, screenshots, tickets & PDFs in seconds',
+                'Strictly private calendar synced automatically to all your devices',
+                'Smart double reminders (day before & morning of) in Gregorian & Hijri',
+                'Reschedule, cancel, or ask about your week naturally inside WhatsApp',
+            ],
+            isFeatured: true,
+            active: true,
+            sortOrder: 2,
+        },
+        {
+            slug: 'pro-yearly',
+            nameAr: 'الباقة السنوية — راحة بال لعام كامل',
+            nameEn: 'Annual Pro Plan',
+            taglineAr: 'اشترك مرة واحدة وارتَح 12 شهرًا كاملًا — موعد واحد مهم تنقذه يساوي أضعاف قيمة اشتراك العام كامل.',
+            taglineEn: 'Subscribe once and stay organized for 12 full months with big savings.',
+            badgeAr: 'أفضل توفير سنوي',
+            badgeEn: 'Best Annual Value',
+            basePrice: Math.round(monthlyPrice * 8.5),
+            directDiscountType: 'none',
+            directDiscountValue: 0,
+            directDiscountLabelAr: '',
+            directDiscountLabelEn: '',
+            durationValue: 1,
+            durationUnit: 'years',
+            featuresAr: [
+                'جميع مزايا الباقة الاحترافية لمدة سنة كاملة بدون انقطاع',
+                'توفير كبير مقارنة بالاشتراك الشهري المتكرر',
+                'مواعيد غير محدودة + وكيل ذكي متعدد الوسائط + تقويمك الخاص',
+                'تذكيرات تلقائية مزدوجة طوال العام بالتاريخين الميلادي والهجري',
+            ],
+            featuresEn: [
+                'All Pro features uninterrupted for 12 full months',
+                'Significant savings compared to monthly renewals',
+                'Unlimited appointments + Multimodal AI Agent + Private Calendar Sync',
+                'Automatic double reminders all year long',
+            ],
+            isFeatured: false,
+            active: true,
+            sortOrder: 3,
+        },
+    ];
+}
+
+function seedDefaultPlansIfEmpty() {
+    const countRow = db.prepare('SELECT COUNT(*) AS c FROM subscription_plans').get();
+    if (countRow && Number(countRow.c) > 0) return;
+    for (const p of defaultSeedPlans()) {
+        createSubscriptionPlan(p);
+    }
+}
+
+function listSubscriptionPlans({ activeOnly = false } = {}) {
+    const sql = activeOnly
+        ? 'SELECT * FROM subscription_plans WHERE active = 1 ORDER BY sort_order ASC, id ASC'
+        : 'SELECT * FROM subscription_plans ORDER BY sort_order ASC, id ASC';
+    return db.prepare(sql).all().map(parsePlanRow);
+}
+
+function getSubscriptionPlan(id) {
+    const row = db.prepare('SELECT * FROM subscription_plans WHERE id = ?').get(Number(id));
+    return parsePlanRow(row);
+}
+
+function createSubscriptionPlan(p) {
+    const now = Date.now();
+    const baseSlug = String(p.slug || p.nameEn || p.nameAr || 'plan')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 40) || 'plan';
+    const slug = `${baseSlug}-${crypto.randomBytes(3).toString('hex')}`;
+    const finalSlug = p.slug && !db.prepare('SELECT id FROM subscription_plans WHERE slug = ?').get(String(p.slug))
+        ? String(p.slug)
+        : slug;
+
+    const result = db.prepare(`
+        INSERT INTO subscription_plans (
+            slug, name_ar, name_en, tagline_ar, tagline_en, badge_ar, badge_en,
+            base_price, direct_discount_type, direct_discount_value,
+            direct_discount_label_ar, direct_discount_label_en,
+            duration_value, duration_unit, features_ar, features_en,
+            is_featured, active, sort_order, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+        finalSlug,
+        String(p.nameAr || 'باقة جديدة').trim().slice(0, 90),
+        String(p.nameEn || '').trim().slice(0, 90),
+        String(p.taglineAr || '').trim().slice(0, 240),
+        String(p.taglineEn || '').trim().slice(0, 240),
+        String(p.badgeAr || '').trim().slice(0, 60),
+        String(p.badgeEn || '').trim().slice(0, 60),
+        Math.max(0, Number(p.basePrice) || 0),
+        ['none', 'percent', 'fixed'].includes(p.directDiscountType) ? p.directDiscountType : 'none',
+        Math.max(0, Number(p.directDiscountValue) || 0),
+        String(p.directDiscountLabelAr || '').trim().slice(0, 60),
+        String(p.directDiscountLabelEn || '').trim().slice(0, 60),
+        Math.max(1, parseInt(p.durationValue, 10) || 1),
+        ['days', 'weeks', 'months', 'years'].includes(p.durationUnit) ? p.durationUnit : 'months',
+        JSON.stringify(Array.isArray(p.featuresAr) ? p.featuresAr : []),
+        JSON.stringify(Array.isArray(p.featuresEn) ? p.featuresEn : []),
+        p.isFeatured ? 1 : 0,
+        p.active === false ? 0 : 1,
+        Number.isFinite(Number(p.sortOrder)) ? Number(p.sortOrder) : 0,
+        now,
+        now,
+    );
+    return getSubscriptionPlan(Number(result.lastInsertRowid));
+}
+
+function updateSubscriptionPlan(id, p) {
+    const existing = getSubscriptionPlan(id);
+    if (!existing) return null;
+    const now = Date.now();
+    db.prepare(`
+        UPDATE subscription_plans SET
+            name_ar = ?, name_en = ?, tagline_ar = ?, tagline_en = ?, badge_ar = ?, badge_en = ?,
+            base_price = ?, direct_discount_type = ?, direct_discount_value = ?,
+            direct_discount_label_ar = ?, direct_discount_label_en = ?,
+            duration_value = ?, duration_unit = ?, features_ar = ?, features_en = ?,
+            is_featured = ?, active = ?, sort_order = ?, updated_at = ?
+        WHERE id = ?
+    `).run(
+        String(p.nameAr !== undefined ? p.nameAr : existing.nameAr).trim().slice(0, 90) || existing.nameAr,
+        String(p.nameEn !== undefined ? p.nameEn : existing.nameEn).trim().slice(0, 90),
+        String(p.taglineAr !== undefined ? p.taglineAr : existing.taglineAr).trim().slice(0, 240),
+        String(p.taglineEn !== undefined ? p.taglineEn : existing.taglineEn).trim().slice(0, 240),
+        String(p.badgeAr !== undefined ? p.badgeAr : existing.badgeAr).trim().slice(0, 60),
+        String(p.badgeEn !== undefined ? p.badgeEn : existing.badgeEn).trim().slice(0, 60),
+        p.basePrice !== undefined ? Math.max(0, Number(p.basePrice) || 0) : existing.basePrice,
+        ['none', 'percent', 'fixed'].includes(p.directDiscountType) ? p.directDiscountType : existing.directDiscountType,
+        p.directDiscountValue !== undefined ? Math.max(0, Number(p.directDiscountValue) || 0) : existing.directDiscountValue,
+        String(p.directDiscountLabelAr !== undefined ? p.directDiscountLabelAr : existing.directDiscountLabelAr).trim().slice(0, 60),
+        String(p.directDiscountLabelEn !== undefined ? p.directDiscountLabelEn : existing.directDiscountLabelEn).trim().slice(0, 60),
+        p.durationValue !== undefined ? Math.max(1, parseInt(p.durationValue, 10) || 1) : existing.durationValue,
+        ['days', 'weeks', 'months', 'years'].includes(p.durationUnit) ? p.durationUnit : existing.durationUnit,
+        JSON.stringify(Array.isArray(p.featuresAr) ? p.featuresAr : existing.featuresAr),
+        JSON.stringify(Array.isArray(p.featuresEn) ? p.featuresEn : existing.featuresEn),
+        p.isFeatured !== undefined ? (p.isFeatured ? 1 : 0) : (existing.isFeatured ? 1 : 0),
+        p.active !== undefined ? (p.active ? 1 : 0) : (existing.active ? 1 : 0),
+        p.sortOrder !== undefined && Number.isFinite(Number(p.sortOrder)) ? Number(p.sortOrder) : existing.sortOrder,
+        now,
+        Number(id),
+    );
+    return getSubscriptionPlan(id);
+}
+
+function deleteSubscriptionPlan(id) {
+    db.prepare('DELETE FROM subscription_plans WHERE id = ?').run(Number(id));
 }
 
 const DEFAULT_PAYMENT_METHODS = ['MADA', 'APPLE_PAY', 'VISA', 'MASTERCARD', 'SAMSUNG_PAY'];
@@ -620,8 +1039,9 @@ function createPaymentOrder(order) {
             id, jid, phone, name, promo_code, base_price, final_price, currency,
             status, stream_consumer_id, stream_product_id, stream_payment_link_id,
             stream_payment_url, stream_invoice_id, stream_payment_id, client_meta,
-            failure_reason, created_at, updated_at, paid_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, '', '', ?, '', ?, ?, NULL)
+            failure_reason, created_at, updated_at, paid_at,
+            plan_id, plan_name, duration_value, duration_unit
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, '', '', ?, '', ?, ?, NULL, ?, ?, ?, ?)
     `).run(
         String(order.id),
         String(order.jid),
@@ -638,6 +1058,10 @@ function createPaymentOrder(order) {
         JSON.stringify(order.clientMeta || {}),
         now,
         now,
+        order.planId != null ? Number(order.planId) : null,
+        String(order.planName || '').trim().slice(0, 120),
+        Math.max(1, parseInt(order.durationValue, 10) || 1),
+        ['days', 'weeks', 'months', 'years'].includes(order.durationUnit) ? order.durationUnit : 'months',
     );
     return getPaymentOrder(order.id);
 }
@@ -782,9 +1206,10 @@ function getActivityLogStats() {
 module.exports = {
     init, addAppointment, listActive, getById, cancel, cancelAllForChat, updateAppointment, dueReminders, updateReminder, markPast,
     addChatMessage, getChatHistory, clearChatHistory,
-    getOwner, setOwner, upsertContact, getContact, getContactByJidOrPhone, getContactByCalendarToken, ensureCalendarToken, checkAppointmentQuota, isSubscribed, getContacts, deleteContact, clearContacts, getAppointmentSummary, listByChat,
+    getOwner, setOwner, upsertContact, getContact, getContactByJidOrPhone, getContactByCalendarToken, ensureCalendarToken, hasUsedFreeTrial, checkSubscriptionStatus, checkAppointmentQuota, computeExpiryMs, formatDurationAr, formatDurationEn, isSubscribed, getContacts, deleteContact, clearContacts, getAppointmentSummary, listByChat,
     getSetting, setSetting, deleteSetting,
     defaultPlan, getPlan, savePlan,
+    listSubscriptionPlans, getSubscriptionPlan, createSubscriptionPlan, updateSubscriptionPlan, deleteSubscriptionPlan, defaultSeedPlans,
     getSenderSettings, saveSenderSettings,
     getAgentSettings, saveAgentSettings, VALID_GEMINI_MODELS,
     getStreamPaySettings, saveStreamPaySettings,

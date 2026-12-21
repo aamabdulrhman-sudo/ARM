@@ -178,12 +178,12 @@ function resetStateForInit() {
 }
 
 function addAppointment(jid, title, eventAt) {
-    const quota = db.checkAppointmentQuota(jid);
-    if (!quota.allowed) {
+    const subStatus = db.checkSubscriptionStatus(jid);
+    if (!subStatus.active) {
         const baseUrl = calendar.getEffectiveBaseUrl();
         return messenger.send(jid, [
-            `⚠️ وصلت للحد الأقصى للمواعيد في الباقة المجانية (${quota.limit} مواعيد).`,
-            'اشترك الآن في الباقة الاحترافية لمواعيد غير محدودة وتذكيرات تلقائية وربط كامل مع تقويم جهازك:',
+            `⏰ انتهت مدة اشتراكك في «${subStatus.planName}».`,
+            'جدّد اشتراكك الآن في دقيقة واحدة للاستمرار في تسجيل المواعيد والتذكيرات ومزامنة تقويمك:',
             `${baseUrl}/#subscribe`,
         ].join('\n')).then(() => null);
     }
@@ -363,6 +363,17 @@ async function handleMessage(msg) {
         return;
     }
     const jid = subscriber.jid;
+    const subStatus = db.checkSubscriptionStatus(jid);
+    if (subStatus.expired) {
+        const baseUrl = calendar.getEffectiveBaseUrl();
+        const expLabel = subStatus.expiresAt ? dates.formatDateTime(new Date(subStatus.expiresAt)) : '';
+        return messenger.send(jid, [
+            `⏰ أهلًا ${(subscriber.contact && subscriber.contact.name) || ''}! انتهت مدة اشتراكك في *${subStatus.planName}*${expLabel ? ` بتاريخ ${expLabel}` : ''}.`,
+            '',
+            'للاستمرار في استخدام الوكيل الذكي والتذكيرات ومزامنة التقويم، اختر باقتك وجدّد الآن:',
+            `${baseUrl}/#subscribe`,
+        ].join('\n'));
+    }
     const subscriberName = (subscriber.contact && subscriber.contact.name) || '';
     const text = String(msg.caption || msg.body || '').trim();
 

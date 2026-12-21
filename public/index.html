@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>مواعيد — إدارة وتذكير المواعيد عبر واتساب</title>
-    <link rel="stylesheet" href="/style.css?v=20261221d">
-    <script src="/i18n.js?v=20261221d"></script>
+    <link rel="stylesheet" href="/style.css?v=20261221e">
+    <script src="/i18n.js?v=20261221e"></script>
 </head>
 <body>
     <header class="topbar">
@@ -141,44 +141,7 @@
                 </div>
             </div>
 
-            <div class="tier-cards" id="tierCards">
-                <!-- الباقة الاحترافية -->
-                <div class="tier-card featured selected" id="tierProCard" role="button" tabindex="0">
-                    <div class="tier-pills">
-                        <span class="tier-badge" data-i18n="tierProBadge">الأكثر اختيارًا — الأفضل قيمة</span>
-                        <span class="discount-pill" id="directDiscountBadge" style="display:none; margin:0;"></span>
-                    </div>
-                    <h3 id="planTitle">الباقة الاحترافية — راحة بالك تبدأ هنا</h3>
-                    <p class="tier-tagline" data-i18n="subProTagline">استثمار بسيط يمنحك وكيلًا ذكيًا خاصًا في جيبك 24/7 — لا نسيان، لا توتر، ولا مواعيد ضائعة بعد اليوم.</p>
-                    <div class="price-wrap">
-                        <div class="amount" id="price">—</div>
-                        <span class="price-old" id="priceOld" style="display:none"></span>
-                    </div>
-                    <div class="per" id="planPeriod">ريال / شهريًا — أقل من ريال واحد في اليوم!</div>
-                    <ul class="feature-list" id="planFeatures"></ul>
-                    <div class="pay-methods-row" id="planPayMethods" style="display:none"></div>
-                    <div class="tier-select-btn">
-                        <button type="button" class="btn btn-sm" id="selectProBtn" style="width:100%;" data-i18n="tierSelectedBtn">الباقة المختارة ✓</button>
-                    </div>
-                </div>
-
-                <!-- الباقة المجانية التجريبية -->
-                <div class="tier-card" id="tierFreeCard" role="button" tabindex="0">
-                    <div class="tier-pills">
-                        <span class="tier-badge free" data-i18n="tierFreeBadge">مجانية للتجربة — بدون بطاقة</span>
-                    </div>
-                    <h3 id="freePlanTitle">الباقة المجانية — جرّب بنفسك الآن</h3>
-                    <p class="tier-tagline" id="freePlanDesc">سجّل مجانًا بدون بطاقة بنكية وجرّب الوكيل الذكي ومزامنة التقويم على مواعيدك الحقيقية.</p>
-                    <div class="price-wrap">
-                        <div class="amount" data-i18n="tierFreePrice">مجانًا</div>
-                    </div>
-                    <div class="per" id="freePlanLimitText">حتى 3 مواعيد مجانية لتجربة الوكيل والتقويم</div>
-                    <ul class="feature-list" id="freePlanFeatures"></ul>
-                    <div class="tier-select-btn">
-                        <button type="button" class="btn btn-sm btn-outline" id="selectFreeBtn" style="width:100%;" data-i18n="tierSelectFreeBtn">اختر الباقة المجانية</button>
-                    </div>
-                </div>
-            </div>
+            <div class="tier-cards" id="tierCards"></div>
 
             <div class="sp-section" style="margin-bottom:0;">
                 <h2 style="margin:0 0 6px;" data-i18n="subFormTitle">سجّل بياناتك للاشتراك</h2>
@@ -303,12 +266,11 @@
 
     <script>
         const I18N = window.MawaidI18n;
-        let publicPlan = null;
+        let publicPlans = [];
         let publicPayment = null;
-        let basePricing = null;
+        let selectedPlanId = null;
         let appliedPromo = null;
-        let currentPricing = null;
-        let selectedTier = 'pro';
+        let promoPricing = null;
 
         const METHOD_LABELS = {
             MADA: { ar: 'مدى', en: 'mada' },
@@ -356,46 +318,151 @@
             return I18N.getLang() === 'en' ? (data.errorEn || data.error || fallback) : (data.error || fallback);
         }
 
+        function getSelectedPlan() {
+            if (!publicPlans.length) return null;
+            return publicPlans.find((p) => p.id === selectedPlanId)
+                || publicPlans.find((p) => p.isFeatured)
+                || publicPlans[0];
+        }
+
+        function getActivePricing() {
+            const p = getSelectedPlan();
+            if (!p) return { basePrice: 0, directDiscountAmount: 0, afterDirectPrice: 0, promoDiscountAmount: 0, finalPrice: 0 };
+            if (p.isFree) return { basePrice: 0, directDiscountAmount: 0, afterDirectPrice: 0, promoDiscountAmount: 0, finalPrice: 0 };
+            if (appliedPromo && promoPricing) return promoPricing;
+            return p.pricing || { basePrice: p.basePrice, directDiscountAmount: 0, afterDirectPrice: p.basePrice, promoDiscountAmount: 0, finalPrice: p.basePrice };
+        }
+
+        function selectPlan(planId) {
+            selectedPlanId = planId;
+            if (appliedPromo) {
+                appliedPromo = null;
+                promoPricing = null;
+                const input = document.getElementById('promoInput');
+                input.readOnly = false;
+                input.value = '';
+                document.getElementById('promoError').style.display = 'none';
+                document.getElementById('applyPromoBtn').style.display = 'inline-flex';
+                document.getElementById('removePromoBtn').style.display = 'none';
+            }
+            renderPlan();
+        }
+
         function renderPlan() {
-            if (!publicPlan || !basePricing) return;
-            const pricing = currentPricing || basePricing;
+            if (!publicPlans.length) return;
+            const selected = getSelectedPlan();
+            if (!selected) return;
+            selectedPlanId = selected.id;
             const cur = I18N.t('sarCurrency');
 
-            document.getElementById('planTitle').textContent = I18N.pick(publicPlan.nameAr, publicPlan.nameEn);
-            document.getElementById('planPeriod').textContent = I18N.pick(publicPlan.periodAr, publicPlan.periodEn);
-            document.getElementById('price').textContent = fmtMoney(pricing.finalPrice);
+            const wrap = document.getElementById('tierCards');
+            wrap.innerHTML = '';
+            wrap.classList.toggle('single-tier', publicPlans.length === 1);
 
-            const oldEl = document.getElementById('priceOld');
-            if (pricing.finalPrice < pricing.basePrice) {
-                oldEl.textContent = fmtMoney(pricing.basePrice) + ' ' + cur;
-                oldEl.style.display = 'inline';
-            } else {
-                oldEl.style.display = 'none';
+            for (const p of publicPlans) {
+                const isSelected = p.id === selected.id;
+                const pPricing = (isSelected && appliedPromo && promoPricing && !p.isFree) ? promoPricing : p.pricing;
+                const card = document.createElement('div');
+                card.className = 'tier-card' + (p.isFeatured ? ' featured' : '') + (isSelected ? ' selected' : '');
+                card.setAttribute('role', 'button');
+                card.tabIndex = 0;
+                card.onclick = () => selectPlan(p.id);
+                card.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectPlan(p.id); } };
+
+                const pills = document.createElement('div');
+                pills.className = 'tier-pills';
+                const badgeText = I18N.pick(p.badgeAr, p.badgeEn);
+                if (badgeText) {
+                    const b = document.createElement('span');
+                    b.className = 'tier-badge' + (p.isFree ? ' free' : '');
+                    b.textContent = badgeText;
+                    pills.appendChild(b);
+                }
+                if (!p.isFree && pPricing.directDiscountAmount > 0) {
+                    const dp = document.createElement('span');
+                    dp.className = 'discount-pill';
+                    dp.style.margin = '0';
+                    const customLbl = I18N.pick(p.directDiscountLabelAr, p.directDiscountLabelEn);
+                    const autoLbl = p.directDiscountType === 'percent'
+                        ? (I18N.getLang() === 'en' ? (p.directDiscountValue + '% Off') : ('خصم ' + p.directDiscountValue + '%'))
+                        : (I18N.getLang() === 'en' ? (fmtMoney(p.directDiscountValue) + ' SAR Off') : ('خصم ' + fmtMoney(p.directDiscountValue) + ' ر.س'));
+                    dp.textContent = customLbl || autoLbl;
+                    pills.appendChild(dp);
+                }
+                if (pills.childNodes.length) card.appendChild(pills);
+
+                const h3 = document.createElement('h3');
+                h3.textContent = I18N.pick(p.nameAr, p.nameEn);
+                card.appendChild(h3);
+
+                const tag = I18N.pick(p.taglineAr, p.taglineEn);
+                if (tag) {
+                    const tp = document.createElement('p');
+                    tp.className = 'tier-tagline';
+                    tp.textContent = tag;
+                    card.appendChild(tp);
+                }
+
+                const priceWrap = document.createElement('div');
+                priceWrap.className = 'price-wrap';
+                const amt = document.createElement('div');
+                amt.className = 'amount';
+                amt.textContent = p.isFree ? I18N.t('tierFreePrice') : (fmtMoney(pPricing.finalPrice) + ' ' + cur);
+                priceWrap.appendChild(amt);
+                if (!p.isFree && pPricing.finalPrice < pPricing.basePrice) {
+                    const old = document.createElement('span');
+                    old.className = 'price-old';
+                    old.textContent = fmtMoney(pPricing.basePrice) + ' ' + cur;
+                    priceWrap.appendChild(old);
+                }
+                card.appendChild(priceWrap);
+
+                const dur = document.createElement('div');
+                dur.className = 'per';
+                dur.textContent = I18N.t('tierDurationPrefix', {
+                    duration: I18N.pick(p.durationLabelAr, p.durationLabelEn),
+                });
+                card.appendChild(dur);
+
+                const ul = document.createElement('ul');
+                ul.className = 'feature-list';
+                const feats = I18N.getLang() === 'en' ? (p.featuresEn && p.featuresEn.length ? p.featuresEn : p.featuresAr) : (p.featuresAr || []);
+                for (const f of feats) {
+                    const li = document.createElement('li');
+                    li.textContent = f;
+                    ul.appendChild(li);
+                }
+                card.appendChild(ul);
+
+                if (!p.isFree && publicPayment && publicPayment.enabled && pPricing.finalPrice > 0 && Array.isArray(publicPayment.methods) && publicPayment.methods.length) {
+                    const pmRow = document.createElement('div');
+                    pmRow.className = 'pay-methods-row';
+                    for (const m of publicPayment.methods) {
+                        const chip = document.createElement('span');
+                        chip.className = 'pay-method-chip';
+                        const lbl = METHOD_LABELS[m];
+                        chip.textContent = lbl ? I18N.pick(lbl.ar, lbl.en) : m;
+                        pmRow.appendChild(chip);
+                    }
+                    card.appendChild(pmRow);
+                }
+
+                const btnWrap = document.createElement('div');
+                btnWrap.className = 'tier-select-btn';
+                const selBtn = document.createElement('button');
+                selBtn.type = 'button';
+                selBtn.className = 'btn btn-sm' + (isSelected ? '' : ' btn-outline');
+                selBtn.style.width = '100%';
+                selBtn.textContent = isSelected ? I18N.t('tierSelectedBtn') : I18N.t('tierSelectBtn');
+                btnWrap.appendChild(selBtn);
+                card.appendChild(btnWrap);
+
+                wrap.appendChild(card);
             }
 
-            const badge = document.getElementById('directDiscountBadge');
-            if (pricing.directDiscountAmount > 0) {
-                const customLabel = I18N.pick(publicPlan.directDiscountLabelAr, publicPlan.directDiscountLabelEn);
-                const autoLabel = publicPlan.directDiscountType === 'percent'
-                    ? (I18N.getLang() === 'en' ? (publicPlan.directDiscountValue + '% Direct Discount') : ('خصم مباشر ' + publicPlan.directDiscountValue + '%'))
-                    : (I18N.getLang() === 'en' ? (fmtMoney(publicPlan.directDiscountValue) + ' SAR Off') : ('خصم مباشر ' + fmtMoney(publicPlan.directDiscountValue) + ' ر.س'));
-                badge.textContent = customLabel || autoLabel;
-                badge.style.display = 'inline-block';
-            } else {
-                badge.style.display = 'none';
-            }
-
-            const ul = document.getElementById('planFeatures');
-            ul.innerHTML = '';
-            const feats = I18N.getLang() === 'en' ? (publicPlan.featuresEn || publicPlan.featuresAr) : (publicPlan.featuresAr || []);
-            for (const f of feats) {
-                const li = document.createElement('li');
-                li.textContent = f;
-                ul.appendChild(li);
-            }
-
+            const pricing = getActivePricing();
             const bd = document.getElementById('priceBreakdown');
-            if (pricing.directDiscountAmount > 0 || pricing.promoDiscountAmount > 0) {
+            if (!selected.isFree && (pricing.directDiscountAmount > 0 || pricing.promoDiscountAmount > 0)) {
                 const rows = [];
                 rows.push('<div class="row"><span>' + I18N.t('priceOriginal') + '</span><span>' + fmtMoney(pricing.basePrice) + ' ' + cur + '</span></div>');
                 if (pricing.directDiscountAmount > 0) {
@@ -411,93 +478,31 @@
                 bd.style.display = 'none';
             }
 
-            const pmRow = document.getElementById('planPayMethods');
-            const needsPay = Boolean(publicPayment && publicPayment.enabled && pricing.finalPrice > 0);
-            if (needsPay && Array.isArray(publicPayment.methods) && publicPayment.methods.length) {
-                pmRow.innerHTML = '';
-                const note = document.createElement('div');
-                note.className = 'pay-gateway-note';
-                note.textContent = I18N.t('subPayMethodsNote');
-                pmRow.appendChild(note);
-                for (const m of publicPayment.methods) {
-                    const chip = document.createElement('span');
-                    chip.className = 'pay-method-chip';
-                    const lbl = METHOD_LABELS[m];
-                    chip.textContent = lbl ? I18N.pick(lbl.ar, lbl.en) : m;
-                    pmRow.appendChild(chip);
-                }
-                pmRow.style.display = 'flex';
-            } else {
-                pmRow.style.display = 'none';
-            }
+            document.getElementById('promoSection').style.display = selected.isFree ? 'none' : 'block';
+            const selDur = I18N.pick(selected.durationLabelAr, selected.durationLabelEn);
+            const selName = I18N.pick(selected.nameAr, selected.nameEn);
+            document.getElementById('selectedTierBar').textContent = selected.isFree
+                ? I18N.t('selectedPlanFreeText', { name: selName, duration: selDur })
+                : I18N.t('selectedPlanPaidText', { name: selName, duration: selDur, price: fmtMoney(pricing.finalPrice) });
 
             const confirmBtn = document.getElementById('subConfirmBtn');
-            const isFree = selectedTier === 'free' && Boolean(publicPlan.freeEnabled);
-            const effectiveNeedsPay = !isFree && needsPay;
+            const effectiveNeedsPay = Boolean(!selected.isFree && publicPayment && publicPayment.enabled && pricing.finalPrice > 0);
             if (confirmBtn && !confirmBtn.disabled) {
                 confirmBtn.textContent = effectiveNeedsPay ? I18N.t('subConfirmAndPayBtn') : I18N.t('subConfirmBtn');
             }
-
-            // Free tier card
-            const freeCard = document.getElementById('tierFreeCard');
-            const tierCardsWrap = document.getElementById('tierCards');
-            if (publicPlan.freeEnabled) {
-                freeCard.style.display = 'flex';
-                tierCardsWrap.classList.remove('single-tier');
-                const limit = Number(publicPlan.freeMaxAppointments || 3);
-                document.getElementById('freePlanTitle').textContent = I18N.pick(publicPlan.freeNameAr, publicPlan.freeNameEn);
-                document.getElementById('freePlanDesc').textContent = I18N.pick(publicPlan.freeDescAr, publicPlan.freeDescEn);
-                document.getElementById('freePlanLimitText').textContent = I18N.t('tierFreeLimitLabel', { limit });
-                const ful = document.getElementById('freePlanFeatures');
-                ful.innerHTML = '';
-                const freeFeats = I18N.getLang() === 'en' ? (publicPlan.freeFeaturesEn || publicPlan.freeFeaturesAr || []) : (publicPlan.freeFeaturesAr || []);
-                for (const f of freeFeats) {
-                    const li = document.createElement('li');
-                    li.textContent = String(f).split('{limit}').join(String(limit));
-                    ful.appendChild(li);
-                }
-            } else {
-                freeCard.style.display = 'none';
-                tierCardsWrap.classList.add('single-tier');
-                selectedTier = 'pro';
-            }
-
-            // Active selection styling & form bar
-            const proSelected = selectedTier !== 'free';
-            document.getElementById('tierProCard').classList.toggle('selected', proSelected);
-            document.getElementById('tierFreeCard').classList.toggle('selected', !proSelected);
-
-            const proBtn = document.getElementById('selectProBtn');
-            const freeBtn = document.getElementById('selectFreeBtn');
-            proBtn.className = 'btn btn-sm' + (proSelected ? '' : ' btn-outline');
-            proBtn.textContent = proSelected ? I18N.t('tierSelectedBtn') : I18N.t('tierSelectProBtn');
-            freeBtn.className = 'btn btn-sm' + (!proSelected ? '' : ' btn-outline');
-            freeBtn.textContent = !proSelected ? I18N.t('tierSelectedBtn') : I18N.t('tierSelectFreeBtn');
-
-            document.getElementById('promoSection').style.display = proSelected ? 'block' : 'none';
-            const bar = document.getElementById('selectedTierBar');
-            bar.textContent = proSelected
-                ? I18N.t('selectedTierProText', { price: fmtMoney(pricing.finalPrice) })
-                : I18N.t('selectedTierFreeText', { limit: Number(publicPlan.freeMaxAppointments || 3) });
         }
-
-        function setSelectedTier(tier) {
-            selectedTier = tier === 'free' && publicPlan && publicPlan.freeEnabled ? 'free' : 'pro';
-            renderPlan();
-        }
-
-        document.getElementById('tierProCard').addEventListener('click', () => setSelectedTier('pro'));
-        document.getElementById('tierFreeCard').addEventListener('click', () => setSelectedTier('free'));
 
         function loadPublicInfo() {
             fetch('/api/public-info').then((r) => r.json()).then((info) => {
                 if (!info.hasOwner) {
                     document.getElementById('setupBanner').style.display = 'block';
                 }
-                publicPlan = info.plan;
+                publicPlans = Array.isArray(info.plans) ? info.plans : [];
                 publicPayment = info.payment || null;
-                basePricing = info.pricing;
-                if (!appliedPromo) currentPricing = info.pricing;
+                if (publicPlans.length && !publicPlans.some((p) => p.id === selectedPlanId)) {
+                    const def = publicPlans.find((p) => p.isFeatured) || publicPlans[0];
+                    selectedPlanId = def.id;
+                }
                 renderPlan();
             }).catch(() => {});
         }
@@ -521,15 +526,16 @@
             if (!code) return;
 
             try {
+                const selected = getSelectedPlan();
                 const res = await fetch('/api/promo/validate', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ code }),
+                    body: JSON.stringify({ code, planId: selected ? selected.id : null }),
                 });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok) throw new Error(apiErr(data, 'Invalid promo code'));
                 appliedPromo = data.promo;
-                currentPricing = data.pricing;
+                promoPricing = data.pricing;
                 input.value = data.promo.code;
                 input.readOnly = true;
                 document.getElementById('applyPromoBtn').style.display = 'none';
@@ -543,7 +549,7 @@
 
         document.getElementById('removePromoBtn').addEventListener('click', () => {
             appliedPromo = null;
-            currentPricing = basePricing;
+            promoPricing = null;
             const input = document.getElementById('promoInput');
             input.readOnly = false;
             input.value = '';
@@ -605,11 +611,12 @@
             btn.disabled = true;
             btn.textContent = I18N.t('subSending');
 
+            const selected = getSelectedPlan();
             const payload = {
                 name: nameInput.value.trim(),
                 phone: phoneInput.value.trim(),
-                planTier: selectedTier,
-                promoCode: selectedTier === 'pro' && appliedPromo ? appliedPromo.code : '',
+                planId: selected ? selected.id : null,
+                promoCode: selected && !selected.isFree && appliedPromo ? appliedPromo.code : '',
                 acceptedTerms: acceptTerms,
             };
 
@@ -703,17 +710,12 @@
                 document.getElementById('subSuccessTitle').textContent = data.alreadyRegistered
                     ? I18N.t('subOkUpdated')
                     : I18N.t('subOkNew');
-                document.getElementById('subSuccessDetail').textContent = data.planTier === 'free'
-                    ? I18N.t('subOkFreeDetail', {
-                        name: data.name,
-                        phone: data.display,
-                        limit: data.appointmentLimit || 3,
-                    })
-                    : I18N.t('subOkDetailPrice', {
-                        name: data.name,
-                        phone: data.display,
-                        price: fmtMoney(data.pricing ? data.pricing.finalPrice : 0),
-                    });
+                document.getElementById('subSuccessDetail').textContent = I18N.t('subOkPlanDetail', {
+                    plan: I18N.pick(data.planName, data.planNameEn) || '',
+                    name: data.name,
+                    phone: data.display,
+                    duration: I18N.pick(data.durationLabelAr, data.durationLabelEn) || '',
+                });
                 const calWrap = document.getElementById('subSuccessCalWrap');
                 if (data.calendarConnectUrl) {
                     document.getElementById('subSuccessCalBtn').href = data.calendarConnectUrl;
@@ -733,8 +735,9 @@
                 errBox.style.display = 'block';
             } finally {
                 btn.disabled = false;
-                const pricing = currentPricing || basePricing;
-                const needsPay = Boolean(publicPayment && publicPayment.enabled && pricing && pricing.finalPrice > 0);
+                const sel = getSelectedPlan();
+                const pricing = getActivePricing();
+                const needsPay = Boolean(sel && !sel.isFree && publicPayment && publicPayment.enabled && pricing.finalPrice > 0);
                 btn.textContent = needsPay ? I18N.t('subConfirmAndPayBtn') : I18N.t('subConfirmBtn');
             }
         });

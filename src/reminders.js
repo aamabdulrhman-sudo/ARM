@@ -34,9 +34,14 @@ async function processDue() {
     const now = Date.now();
     const due = db.dueReminders(now);
     for (const appt of due) {
-        if (!db.getContactByJidOrPhone(appt.chat_jid)) {
+        const subStatus = db.checkSubscriptionStatus(appt.chat_jid, now);
+        if (!subStatus.subscribed) {
             console.log(`🚫 تخطي تذكير الموعد ${appt.id} — الرقم غير موجود في قائمة المشتركين: ${appt.chat_jid}`);
             db.cancelAllForChat(appt.chat_jid);
+            continue;
+        }
+        if (subStatus.expired) {
+            console.log(`⏰ تخطي تذكير الموعد ${appt.id} — انتهت مدة اشتراك الرقم: ${appt.chat_jid}`);
             continue;
         }
         try {

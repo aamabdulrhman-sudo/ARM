@@ -290,11 +290,14 @@ function completePaidOrder(orderId, { streamInvoiceId = '', streamPaymentId = ''
         if (check.ok) promoRow = check.promo;
     }
 
-    const { existed, calendarToken } = db.upsertContact(order.jid, order.name, true, {
+    const { existed, calendarToken, expiresAt } = db.upsertContact(order.jid, order.name, true, {
         promoCode: order.promo_code || '',
         finalPrice: Number(order.final_price || 0),
         planTier: 'pro',
-        appointmentLimit: null,
+        planId: order.plan_id,
+        planName: order.plan_name || 'الباقة الاحترافية',
+        durationValue: order.duration_value || 1,
+        durationUnit: order.duration_unit || 'months',
     });
     if (promoRow) {
         db.incrementPromoUsage(promoRow.id);
@@ -315,6 +318,11 @@ function completePaidOrder(orderId, { streamInvoiceId = '', streamPaymentId = ''
         deviceFingerprint: clientInfo.deviceFingerprint || '',
         meta: {
             planTier: 'pro',
+            planId: order.plan_id,
+            planName: order.plan_name || '',
+            durationValue: order.duration_value || 1,
+            durationUnit: order.duration_unit || 'months',
+            expiresAt,
             finalPrice: Number(order.final_price || 0),
             currency: order.currency || 'SAR',
             promoCode: order.promo_code || '',
@@ -339,15 +347,18 @@ function completePaidOrder(orderId, { streamInvoiceId = '', streamPaymentId = ''
     });
 
     const calUrls = calendar.getCalendarUrls(calendarToken);
+    const durAr = db.formatDurationAr(order.duration_value || 1, order.duration_unit || 'months');
+    const expStr = expiresAt ? dates.formatDateTime(new Date(expiresAt)) : '';
     const welcomeMessage = [
-        `✅ أهلًا ${order.name}! تم استلام دفعتك (${order.final_price} ${order.currency || 'SAR'}) وتفعيل الباقة الاحترافية غير المحدودة بنجاح.`,
+        `✅ أهلًا ${order.name}! تم استلام دفعتك (${order.final_price} ${order.currency || 'SAR'}) وتفعيل *${order.plan_name || 'الباقة الاحترافية'}* لمدة *${durAr}* بنجاح.`,
+        expStr ? `📅 يسري اشتراكك حتى: ${expStr}` : null,
         '',
         'يمكنك الآن إرسال مواعيدك هنا مباشرة (نصًا أو رسالة صوتية أو صورة أو PDF) وسأتولى تسجيلها وتذكيرك بها تلقائيًا.',
         `🗓 لربط جدول مواعيدك الخاص بتقويم جوالك أو جهازك:\n${calUrls.connectUrl}`,
-    ].join('\n');
+    ].filter((x) => x !== null).join('\n');
     messenger.send(order.jid, welcomeMessage).catch(() => {});
 
-    return { ok: true, alreadyCompleted: false, alreadyRegistered: existed, order, calendarConnectUrl: calUrls.connectUrl };
+    return { ok: true, alreadyCompleted: false, alreadyRegistered: existed, order, calendarConnectUrl: calUrls.connectUrl, expiresAt };
 }
 
 function createServer() {
@@ -368,17 +379,39 @@ function createServer() {
         },
     }));
 
+    function resolveSelectedPlan({ planId, planTier } = {}) {
+        const activePlans = db.listSubscriptionPlans({ activeOnly: true });
+        if (planId != null && planId !== '') {
+            const found = activePlans.find((p) => p.id === Number(planId));
+            if (found) return found;
+        }
+        if (planTier === 'free') {
+            const freePlan = activePlans.find((p) => p.basePrice <= 0);
+            if (freePlan) return freePlan;
+        }
+        return activePlans.find((p) => p.isFeatured)
+            || activePlans.find((p) => p.basePrice > 0)
+            || activePlans[0]
+            || null;
+    }
+
     app.get('/api/public-info', (req, res) => {
         const wa = bot.getStatus();
         const connectedPhone = wa.account && wa.account.phone ? wa.account.phone : '';
         const savedPhone = db.getSetting('connected_whatsapp_phone') || '';
-        const plan = db.getPlan();
-        const pricing = computePricing(plan, null);
+        const activePlans = db.listSubscriptionPlans({ activeOnly: true }).map((p) => ({
+            ...p,
+            pricing: computePricing(p, null),
+        }));
+        const primaryPlan = activePlans.find((p) => p.isFeatured) || activePlans.find((p) => p.basePrice > 0) || activePlans[0] || null;
+        const fallbackPlan = db.getPlan();
+        const primaryPricing = primaryPlan ? primaryPlan.pricing : computePricing(fallbackPlan, null);
         const streamSettings = db.getStreamPaySettings();
         res.json({
-            subscriptionPriceSar: String(pricing.finalPrice),
-            plan,
-            pricing,
+            subscriptionPriceSar: String(primaryPricing.finalPrice),
+            plan: primaryPlan || fallbackPlan,
+            pricing: primaryPricing,
+            plans: activePlans,
             payment: {
                 provider: 'streampay',
                 enabled: streampay.isConfigured(streamSettings),
@@ -399,8 +432,8 @@ function createServer() {
         if (!check.ok) {
             return res.status(400).json({ error: check.error, errorEn: check.errorEn });
         }
-        const plan = db.getPlan();
-        const pricing = computePricing(plan, check.promo);
+        const selected = resolveSelectedPlan({ planId: req.body && req.body.planId }) || db.getPlan();
+        const pricing = computePricing(selected, check.promo);
         res.json({
             ok: true,
             promo: {
@@ -451,7 +484,8 @@ function createServer() {
         const name = String((req.body && req.body.name) || '').trim().slice(0, 120);
         const rawPhone = String((req.body && req.body.phone) || '').trim();
         const rawPromo = String((req.body && req.body.promoCode) || '').trim();
-        const planTier = req.body && req.body.planTier === 'free' ? 'free' : 'pro';
+        const rawPlanId = req.body && req.body.planId;
+        const legacyTier = req.body && req.body.planTier === 'free' ? 'free' : 'pro';
         const acceptedTerms = Boolean(req.body && req.body.acceptedTerms);
         if (!acceptedTerms) {
             return res.status(400).json({
@@ -473,27 +507,39 @@ function createServer() {
             });
         }
 
-        const plan = db.getPlan();
-        if (planTier === 'free' && !plan.freeEnabled) {
+        const selectedPlan = resolveSelectedPlan({ planId: rawPlanId, planTier: legacyTier });
+        if (!selectedPlan) {
             return res.status(400).json({
-                error: 'الباقة المجانية غير متاحة حاليًا',
-                errorEn: 'The free trial plan is currently unavailable',
+                error: 'الباقة المختارة غير متاحة حاليًا',
+                errorEn: 'The selected plan is currently unavailable',
             });
         }
 
+        const isFreePlan = selectedPlan.basePrice <= 0;
+        const planTier = isFreePlan ? 'free' : 'pro';
         const jid = `${phone}@c.us`;
-        if (planTier === 'free') {
+
+        if (isFreePlan) {
             const existing = db.getContact(jid);
             if (existing && existing.plan_tier === 'pro') {
+                const st = db.checkSubscriptionStatus(jid);
+                if (st.active) {
+                    return res.status(409).json({
+                        error: 'رقمك مشترك بالفعل في باقة مدفوعة نشطة',
+                        errorEn: 'Your number already has an active paid subscription',
+                    });
+                }
+            }
+            if (db.hasUsedFreeTrial(jid)) {
                 return res.status(409).json({
-                    error: 'رقمك مشترك بالفعل في الباقة الاحترافية غير المحدودة',
-                    errorEn: 'Your number is already subscribed to the unlimited Pro plan',
+                    error: 'لقد استفدت مسبقًا من الباقة المجانية التجريبية — اختر إحدى الباقات المدفوعة للاستمرار',
+                    errorEn: 'You have already used the free trial — please choose a paid plan to continue',
                 });
             }
         }
 
         let promoRow = null;
-        if (planTier === 'pro' && rawPromo) {
+        if (!isFreePlan && rawPromo) {
             const check = validatePromo(rawPromo);
             if (!check.ok) {
                 return res.status(400).json({ error: check.error, errorEn: check.errorEn });
@@ -531,15 +577,12 @@ function createServer() {
         }
 
         const code = String(crypto.randomInt(100000, 1000000));
-        const tierLabel = planTier === 'free'
-            ? `الباقة المجانية (حتى ${plan.freeMaxAppointments} مواعيد)`
-            : 'الباقة الاحترافية غير المحدودة';
         const otpMessage = [
             '🔐 رمز تأكيد اشتراكك في منصة مواعيد:',
             `*${code}*`,
             '',
             `الاسم: ${name}`,
-            `الباقة: ${tierLabel}`,
+            `الباقة: ${selectedPlan.nameAr} (${selectedPlan.durationLabelAr})`,
             'الرمز صالح لمدة 5 دقائق.',
             'إذا لم تطلب الاشتراك، تجاهل هذه الرسالة ولن يتم تسجيل رقمك.',
         ].join('\n');
@@ -560,6 +603,7 @@ function createServer() {
             name,
             phone,
             jid,
+            planId: selectedPlan.id,
             planTier,
             promoCode: promoRow ? promoRow.code : '',
             acceptedTerms: true,
@@ -574,6 +618,7 @@ function createServer() {
             ok: true,
             display: phone,
             name,
+            planId: selectedPlan.id,
             planTier,
             expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
             cooldownSeconds: Math.floor(OTP_COOLDOWN_MS / 1000),
@@ -632,10 +677,20 @@ function createServer() {
             });
         }
 
-        const plan = db.getPlan();
-        const planTier = record.planTier === 'free' ? 'free' : 'pro';
+        const selectedPlan = (record.planId ? db.getSubscriptionPlan(record.planId) : null)
+            || resolveSelectedPlan({ planTier: record.planTier });
+        if (!selectedPlan || !selectedPlan.active) {
+            subscribeOtps.delete(jid);
+            return res.status(400).json({
+                error: 'الباقة المختارة لم تعد متاحة — اختر باقة أخرى',
+                errorEn: 'The selected plan is no longer available — please choose another plan',
+            });
+        }
+
+        const isFreePlan = selectedPlan.basePrice <= 0;
+        const planTier = isFreePlan ? 'free' : 'pro';
         let promoRow = null;
-        if (planTier === 'pro' && record.promoCode) {
+        if (!isFreePlan && record.promoCode) {
             const check = validatePromo(record.promoCode);
             if (!check.ok) {
                 subscribeOtps.delete(jid);
@@ -644,12 +699,12 @@ function createServer() {
             promoRow = check.promo;
         }
 
-        const pricing = planTier === 'free'
+        const pricing = isFreePlan
             ? { basePrice: 0, directDiscountAmount: 0, afterDirectPrice: 0, promoDiscountAmount: 0, finalPrice: 0 }
-            : computePricing(plan, promoRow);
+            : computePricing(selectedPlan, promoRow);
         const clientInfo = extractClientInfo(req);
         const streamSettings = db.getStreamPaySettings();
-        const requiresPayment = planTier === 'pro' && streampay.isConfigured(streamSettings) && pricing.finalPrice > 0;
+        const requiresPayment = !isFreePlan && streampay.isConfigured(streamSettings) && pricing.finalPrice > 0;
 
         if (requiresPayment) {
             const orderId = crypto.randomUUID();
@@ -663,7 +718,7 @@ function createServer() {
                     orderId,
                     name: record.name,
                     phone,
-                    planTitle: plan.nameAr || 'اشتراك مواعيد',
+                    planTitle: `${selectedPlan.nameAr} (${selectedPlan.durationLabelAr})`,
                     amount: pricing.finalPrice,
                     currency: streamSettings.currency || 'SAR',
                     promoCode: promoRow ? promoRow.code : '',
@@ -693,11 +748,19 @@ function createServer() {
                 streamPaymentLinkId: checkout.paymentLinkId,
                 streamPaymentUrl: checkout.paymentUrl,
                 clientMeta: clientInfo,
+                planId: selectedPlan.id,
+                planName: selectedPlan.nameAr,
+                durationValue: selectedPlan.durationValue,
+                durationUnit: selectedPlan.durationUnit,
             });
 
             return res.json({
                 ok: true,
                 paymentRequired: true,
+                planId: selectedPlan.id,
+                planName: selectedPlan.nameAr,
+                durationLabelAr: selectedPlan.durationLabelAr,
+                durationLabelEn: selectedPlan.durationLabelEn,
                 planTier: 'pro',
                 orderId,
                 paymentUrl: checkout.paymentUrl,
@@ -710,18 +773,20 @@ function createServer() {
         }
 
         subscribeOtps.delete(jid);
-        const appointmentLimit = planTier === 'free' ? plan.freeMaxAppointments : null;
-        const { existed, calendarToken } = db.upsertContact(jid, record.name, true, {
+        const { existed, calendarToken, expiresAt } = db.upsertContact(jid, record.name, true, {
             promoCode: promoRow ? promoRow.code : '',
             finalPrice: pricing.finalPrice,
             planTier,
-            appointmentLimit,
+            planId: selectedPlan.id,
+            planName: selectedPlan.nameAr,
+            durationValue: selectedPlan.durationValue,
+            durationUnit: selectedPlan.durationUnit,
         });
         if (promoRow) {
             db.incrementPromoUsage(promoRow.id);
         }
 
-        const logSource = planTier === 'free'
+        const logSource = isFreePlan
             ? (existed ? 'free_resubscribe' : 'free_subscribe')
             : (existed ? 'otp_resubscribe' : 'otp_subscribe');
 
@@ -737,7 +802,11 @@ function createServer() {
             deviceFingerprint: clientInfo.deviceFingerprint,
             meta: {
                 planTier,
-                appointmentLimit,
+                planId: selectedPlan.id,
+                planName: selectedPlan.nameAr,
+                durationValue: selectedPlan.durationValue,
+                durationUnit: selectedPlan.durationUnit,
+                expiresAt,
                 finalPrice: pricing.finalPrice,
                 promoCode: promoRow ? promoRow.code : '',
                 acceptedTerms: true,
@@ -755,26 +824,26 @@ function createServer() {
         });
 
         const calUrls = calendar.getCalendarUrls(calendarToken, req);
-        const welcomeMessage = planTier === 'free'
-            ? [
-                `✅ أهلًا ${record.name}! تم تفعيل *الباقة المجانية التجريبية* (حتى ${appointmentLimit} مواعيد) بنجاح.`,
-                '',
-                'جرّب الآن وأرسل موعدك هنا (نصًا أو رسالة صوتية أو صورة أو PDF) وسيسجّله الوكيل الذكي ويذكّرك به تلقائيًا.',
-                `🗓 لربط جدول مواعيدك الخاص بتقويم جوالك أو جهازك:\n${calUrls.connectUrl}`,
-            ].join('\n')
-            : [
-                `✅ أهلًا ${record.name}! تم تأكيد اشتراكك في منصة مواعيد بنجاح.`,
-                '',
-                'يمكنك الآن إرسال مواعيدك هنا مباشرة (نصًا أو رسالة صوتية أو صورة أو PDF) وسأقوم بتسجيلها وتذكيرك بها تلقائيًا.',
-                `🗓 لربط جدول مواعيدك الخاص بتقويم جوالك أو جهازك:\n${calUrls.connectUrl}`,
-            ].join('\n');
+        const expLabel = expiresAt ? dates.formatDateTime(new Date(expiresAt)) : '';
+        const welcomeMessage = [
+            `✅ أهلًا ${record.name}! تم تفعيل *${selectedPlan.nameAr}* لمدة *${selectedPlan.durationLabelAr}* بنجاح.`,
+            expLabel ? `📅 يسري اشتراكك حتى: ${expLabel}` : null,
+            '',
+            'ابدأ الآن وأرسل موعدك هنا (نصًا أو رسالة صوتية أو صورة أو PDF) وسيسجّله الوكيل الذكي ويذكّرك به تلقائيًا بدون حد للمواعيد.',
+            `🗓 لربط جدول مواعيدك الخاص بتقويم جوالك أو جهازك:\n${calUrls.connectUrl}`,
+        ].filter((x) => x !== null).join('\n');
         messenger.send(jid, welcomeMessage).catch(() => {});
 
         res.json({
             ok: true,
             paymentRequired: false,
+            planId: selectedPlan.id,
+            planName: selectedPlan.nameAr,
+            planNameEn: selectedPlan.nameEn,
+            durationLabelAr: selectedPlan.durationLabelAr,
+            durationLabelEn: selectedPlan.durationLabelEn,
             planTier,
-            appointmentLimit,
+            expiresAt,
             calendarConnectUrl: calUrls.connectUrl,
             alreadyRegistered: existed,
             jid,
@@ -1174,8 +1243,12 @@ function createServer() {
         const contacts = db.getContacts();
         const summaries = db.getAppointmentSummary();
         const byJid = new Map(summaries.map((s) => [s.chat_jid, s]));
+        const now = Date.now();
         const rows = contacts.map((c) => {
             const s = byJid.get(c.jid) || { total: 0, active: 0, next_at: null };
+            const expiresAt = c.subscription_expires_at != null ? Number(c.subscription_expires_at) : null;
+            const expired = expiresAt !== null && now > expiresAt;
+            const daysLeft = expiresAt === null ? null : (expired ? 0 : Math.max(1, Math.ceil((expiresAt - now) / (24 * 60 * 60 * 1000))));
             return {
                 jid: c.jid,
                 display: jidToDisplay(c.jid),
@@ -1183,7 +1256,12 @@ function createServer() {
                 promoCode: c.promo_code || '',
                 finalPrice: c.final_price != null ? Number(c.final_price) : null,
                 planTier: c.plan_tier === 'free' ? 'free' : 'pro',
-                appointmentLimit: c.appointment_limit != null ? Number(c.appointment_limit) : null,
+                planId: c.plan_id != null ? Number(c.plan_id) : null,
+                planName: c.plan_name || '',
+                subscriptionStartedAt: c.subscription_started_at ? Number(c.subscription_started_at) : null,
+                subscriptionExpiresAt: expiresAt,
+                subscriptionExpired: expired,
+                daysLeft,
                 total: Number(s.total || 0),
                 active: Number(s.active || 0),
                 nextAt: s.next_at ? Number(s.next_at) : null,
@@ -1197,6 +1275,112 @@ function createServer() {
     app.get('/api/admin/plan', requireAuth, (req, res) => {
         const plan = db.getPlan();
         res.json({ plan, pricing: computePricing(plan, null), defaults: db.defaultPlan() });
+    });
+
+    function parsePlanPayload(body) {
+        const parseLines = (val) => {
+            if (Array.isArray(val)) return val.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 14);
+            if (typeof val === 'string') return val.split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 14);
+            return [];
+        };
+        const nameAr = String(body.nameAr || '').trim().slice(0, 90);
+        if (nameAr.length < 2) {
+            return { error: 'يرجى إدخال عنوان الباقة بالعربية (حرفين على الأقل)', errorEn: 'Please enter the Arabic plan name' };
+        }
+        const basePrice = Number(body.basePrice);
+        if (!Number.isFinite(basePrice) || basePrice < 0 || basePrice > 1000000) {
+            return { error: 'قيمة الباقة غير صحيحة', errorEn: 'Invalid base price' };
+        }
+        const directDiscountType = ['none', 'percent', 'fixed'].includes(body.directDiscountType) ? body.directDiscountType : 'none';
+        let directDiscountValue = Number(body.directDiscountValue || 0);
+        if (!Number.isFinite(directDiscountValue) || directDiscountValue < 0) {
+            return { error: 'قيمة الخصم المباشر غير صحيحة', errorEn: 'Invalid direct discount value' };
+        }
+        if (directDiscountType === 'percent' && directDiscountValue > 100) {
+            return { error: 'نسبة الخصم يجب ألا تتجاوز 100%', errorEn: 'Percentage discount cannot exceed 100%' };
+        }
+        if (directDiscountType === 'none' || basePrice <= 0) directDiscountValue = 0;
+
+        const durationValue = parseInt(body.durationValue, 10);
+        if (!Number.isFinite(durationValue) || durationValue < 1 || durationValue > 3650) {
+            return { error: 'مدة الباقة يجب أن تكون رقمًا صحيحًا أكبر من صفر', errorEn: 'Duration must be a positive integer' };
+        }
+        const durationUnit = ['days', 'weeks', 'months', 'years'].includes(body.durationUnit) ? body.durationUnit : 'months';
+
+        return {
+            ok: true,
+            data: {
+                nameAr,
+                nameEn: String(body.nameEn || '').trim().slice(0, 90),
+                taglineAr: String(body.taglineAr || '').trim().slice(0, 240),
+                taglineEn: String(body.taglineEn || '').trim().slice(0, 240),
+                badgeAr: String(body.badgeAr || '').trim().slice(0, 60),
+                badgeEn: String(body.badgeEn || '').trim().slice(0, 60),
+                basePrice: roundMoney(basePrice),
+                directDiscountType: basePrice <= 0 ? 'none' : directDiscountType,
+                directDiscountValue: roundMoney(directDiscountValue),
+                directDiscountLabelAr: String(body.directDiscountLabelAr || '').trim().slice(0, 60),
+                directDiscountLabelEn: String(body.directDiscountLabelEn || '').trim().slice(0, 60),
+                durationValue,
+                durationUnit,
+                featuresAr: parseLines(body.featuresAr),
+                featuresEn: parseLines(body.featuresEn),
+                isFeatured: Boolean(body.isFeatured),
+                active: body.active !== undefined ? Boolean(body.active) : true,
+                sortOrder: Number.isFinite(Number(body.sortOrder)) ? Number(body.sortOrder) : 0,
+            },
+        };
+    }
+
+    app.get('/api/admin/plans', requireAuth, (req, res) => {
+        const plans = db.listSubscriptionPlans().map((p) => ({
+            ...p,
+            pricing: computePricing(p, null),
+        }));
+        res.json({ plans });
+    });
+
+    app.post('/api/admin/plans', requireAuth, (req, res) => {
+        const parsed = parsePlanPayload(req.body || {});
+        if (!parsed.ok) return res.status(400).json({ error: parsed.error, errorEn: parsed.errorEn });
+        const created = db.createSubscriptionPlan(parsed.data);
+        res.status(201).json({ ok: true, plan: { ...created, pricing: computePricing(created, null) } });
+    });
+
+    app.put('/api/admin/plans/:id', requireAuth, (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (!Number.isFinite(id)) return res.status(400).json({ error: 'معرّف الباقة غير صحيح' });
+        const parsed = parsePlanPayload(req.body || {});
+        if (!parsed.ok) return res.status(400).json({ error: parsed.error, errorEn: parsed.errorEn });
+        const updated = db.updateSubscriptionPlan(id, parsed.data);
+        if (!updated) return res.status(404).json({ error: 'الباقة غير موجودة' });
+        res.json({ ok: true, plan: { ...updated, pricing: computePricing(updated, null) } });
+    });
+
+    app.patch('/api/admin/plans/:id', requireAuth, (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (!Number.isFinite(id)) return res.status(400).json({ error: 'معرّف الباقة غير صحيح' });
+        const body = req.body || {};
+        const patch = {};
+        if (body.active !== undefined) patch.active = Boolean(body.active);
+        if (body.isFeatured !== undefined) patch.isFeatured = Boolean(body.isFeatured);
+        const updated = db.updateSubscriptionPlan(id, patch);
+        if (!updated) return res.status(404).json({ error: 'الباقة غير موجودة' });
+        res.json({ ok: true, plan: { ...updated, pricing: computePricing(updated, null) } });
+    });
+
+    app.delete('/api/admin/plans/:id', requireAuth, (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (!Number.isFinite(id)) return res.status(400).json({ error: 'معرّف الباقة غير صحيح' });
+        const all = db.listSubscriptionPlans();
+        if (all.length <= 1) {
+            return res.status(400).json({
+                error: 'يجب بقاء باقة واحدة على الأقل في النظام',
+                errorEn: 'At least one plan must remain in the system',
+            });
+        }
+        db.deleteSubscriptionPlan(id);
+        res.json({ ok: true });
     });
 
     app.get('/api/admin/sender', requireAuth, (req, res) => {
