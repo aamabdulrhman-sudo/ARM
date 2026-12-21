@@ -302,10 +302,55 @@ async function handleMedia(msg, jid) {
     }
 }
 
+function clearPending(jid) {
+    if (!jid) return;
+    pending.delete(jid);
+}
+
+async function resolveSubscriberJid(msg) {
+    const rawJid = String((msg && msg.from) || '').trim();
+    if (!rawJid) return null;
+
+    const direct = db.getContactByJidOrPhone(rawJid);
+    if (direct) return { contact: direct, jid: direct.jid };
+
+    if (client && typeof client.getContactLidAndPhone === 'function') {
+        try {
+            const mapped = await client.getContactLidAndPhone([rawJid]);
+            const entry = Array.isArray(mapped) ? mapped[0] : null;
+            if (entry && entry.pn) {
+                const byPn = db.getContactByJidOrPhone(entry.pn);
+                if (byPn) return { contact: byPn, jid: byPn.jid };
+            }
+        } catch {
+        }
+    }
+
+    if (msg && typeof msg.getContact === 'function') {
+        try {
+            const waContact = await msg.getContact();
+            if (waContact && waContact.number) {
+                const byNum = db.getContactByJidOrPhone(waContact.number);
+                if (byNum) return { contact: byNum, jid: byNum.jid };
+            }
+        } catch {
+        }
+    }
+
+    return null;
+}
+
 async function handleMessage(msg) {
     if (msg.fromMe) return;
-    const jid = msg.from || '';
-    if (!jid || jid === 'status@broadcast' || jid.endsWith('@g.us') || jid.endsWith('@newsletter')) return;
+    const rawJid = msg.from || '';
+    if (!rawJid || rawJid === 'status@broadcast' || rawJid.endsWith('@g.us') || rawJid.endsWith('@newsletter')) return;
+
+    const subscriber = await resolveSubscriberJid(msg);
+    if (!subscriber) {
+        console.log(`🚫 تجاهل رسالة من رقم غير مسجل في قائمة المشتركين: ${rawJid}`);
+        return;
+    }
+    const jid = subscriber.jid;
 
     if (msg.hasMedia) return handleMedia(msg, jid);
 
@@ -869,4 +914,6 @@ module.exports = {
     switchToQr,
     restartConnection,
     disconnectAndLogout,
+    clearPending,
+    handleMessage,
 };

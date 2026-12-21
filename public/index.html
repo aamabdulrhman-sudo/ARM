@@ -129,7 +129,7 @@
 
                 <div>
                     <h2 data-i18n="subFormTitle">سجّل بياناتك للاشتراك</h2>
-                    <p class="muted" style="margin:0 0 10px;" data-i18n="subNote">يُضاف اسمك ورقمك مباشرة إلى قائمة المشتركين في المنصة.</p>
+                    <p class="muted" style="margin:0 0 10px;" data-i18n="subNote">بعد إدخال بياناتك، نرسل رمز تأكيد من 6 أرقام إلى واتسابك لإتمام الاشتراك وإضافة رقمك إلى قائمة المشتركين.</p>
 
                     <form id="subscribeForm">
                         <label for="subName" data-i18n="subNameLabel">الاسم الكامل</label>
@@ -157,7 +157,19 @@
                         </label>
 
                         <div class="error-box" id="subError" style="display:none"></div>
-                        <button class="btn" id="subscribeBtn" type="submit" data-i18n="subBtn">تأكيد الاشتراك</button>
+                        <button class="btn" id="subscribeBtn" type="submit" data-i18n="subSendCodeBtn">إرسال رمز تأكيد الاشتراك عبر واتساب</button>
+                    </form>
+
+                    <form id="subConfirmForm" style="display:none">
+                        <div class="info-box" id="subSentInfo"></div>
+                        <label for="subOtp" style="margin-top:0" data-i18n="subOtpLabel">رمز تأكيد الاشتراك (6 أرقام)</label>
+                        <input type="text" id="subOtp" class="otp-input" inputmode="numeric" maxlength="6" placeholder="000000" required autocomplete="one-time-code">
+                        <div class="error-box" id="subConfirmError" style="display:none"></div>
+                        <button class="btn" id="subConfirmBtn" type="submit" data-i18n="subConfirmBtn">تأكيد الاشتراك</button>
+                        <div class="wa-actions" style="margin-top:12px;">
+                            <button type="button" class="btn btn-sm btn-outline" id="subResendBtn" data-i18n="unsubResend">إعادة إرسال الرمز</button>
+                            <button type="button" class="btn btn-sm btn-outline" id="subEditBtn" data-i18n="subEditBtn">تعديل البيانات</button>
+                        </div>
                     </form>
 
                     <div class="success-box" id="subSuccess" style="display:none;">
@@ -331,7 +343,15 @@
         }
 
         loadPublicInfo();
-        I18N.onChange(() => { renderPlan(); });
+        I18N.onChange(() => {
+            renderPlan();
+            if (pendingSubPayload) {
+                document.getElementById('subSentInfo').textContent = I18N.t('subSentMsg', { phone: pendingSubPayload.display });
+            }
+            if (pendingUnsubPhone) {
+                document.getElementById('unsubSentInfo').textContent = I18N.t('unsubSentMsg', { phone: pendingUnsubPhone });
+            }
+        });
 
         document.getElementById('applyPromoBtn').addEventListener('click', async () => {
             const input = document.getElementById('promoInput');
@@ -373,6 +393,44 @@
             renderPlan();
         });
 
+        let pendingSubPayload = null;
+        let subResendTimer = null;
+
+        function startSubResendCooldown(seconds) {
+            const btn = document.getElementById('subResendBtn');
+            if (subResendTimer) clearInterval(subResendTimer);
+            let left = Math.max(0, Number(seconds) || 60);
+            const tick = () => {
+                if (left <= 0) {
+                    clearInterval(subResendTimer);
+                    subResendTimer = null;
+                    btn.disabled = false;
+                    btn.textContent = I18N.t('unsubResend');
+                } else {
+                    btn.disabled = true;
+                    btn.textContent = I18N.t('unsubResendIn', { sec: left });
+                    left -= 1;
+                }
+            };
+            tick();
+            subResendTimer = setInterval(tick, 1000);
+        }
+
+        async function requestSubOtp(payload) {
+            const res = await fetch('/api/subscribe/request', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                const err = new Error(apiErr(data, 'Failed to send confirmation code'));
+                if (data.retryAfterSeconds) err.retryAfterSeconds = data.retryAfterSeconds;
+                throw err;
+            }
+            return data;
+        }
+
         document.getElementById('subscribeForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             const nameInput = document.getElementById('subName');
@@ -385,23 +443,84 @@
             errBox.style.display = 'none';
             okBox.style.display = 'none';
             btn.disabled = true;
-            btn.textContent = I18N.t('subLoading');
+            btn.textContent = I18N.t('subSending');
+
+            const payload = {
+                name: nameInput.value.trim(),
+                phone: phoneInput.value.trim(),
+                promoCode: appliedPromo ? appliedPromo.code : '',
+                acceptedTerms: acceptTerms,
+            };
 
             try {
-                const res = await fetch('/api/subscribe', {
+                const data = await requestSubOtp(payload);
+                pendingSubPayload = { ...payload, display: data.display };
+                document.getElementById('subscribeForm').style.display = 'none';
+                document.getElementById('subConfirmForm').style.display = 'block';
+                document.getElementById('subConfirmError').style.display = 'none';
+                document.getElementById('subOtp').value = '';
+                document.getElementById('subSentInfo').textContent = I18N.t('subSentMsg', { phone: data.display });
+                startSubResendCooldown(data.cooldownSeconds || 60);
+                document.getElementById('subOtp').focus();
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = I18N.t('subSendCodeBtn');
+            }
+        });
+
+        document.getElementById('subResendBtn').addEventListener('click', async () => {
+            if (!pendingSubPayload) return;
+            const errBox = document.getElementById('subConfirmError');
+            errBox.style.display = 'none';
+            try {
+                const data = await requestSubOtp(pendingSubPayload);
+                document.getElementById('subSentInfo').textContent = I18N.t('subResentMsg', { phone: data.display });
+                startSubResendCooldown(data.cooldownSeconds || 60);
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+                if (err.retryAfterSeconds) startSubResendCooldown(err.retryAfterSeconds);
+            }
+        });
+
+        document.getElementById('subEditBtn').addEventListener('click', () => {
+            if (subResendTimer) clearInterval(subResendTimer);
+            document.getElementById('subConfirmForm').style.display = 'none';
+            document.getElementById('subscribeForm').style.display = 'block';
+            document.getElementById('subError').style.display = 'none';
+        });
+
+        document.getElementById('subConfirmForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!pendingSubPayload) return;
+            const code = document.getElementById('subOtp').value.trim();
+            const btn = document.getElementById('subConfirmBtn');
+            const errBox = document.getElementById('subConfirmError');
+            const okBox = document.getElementById('subSuccess');
+
+            errBox.style.display = 'none';
+            btn.disabled = true;
+            btn.textContent = I18N.t('subConfirming');
+
+            try {
+                const res = await fetch('/api/subscribe/confirm', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        name: nameInput.value.trim(),
-                        phone: phoneInput.value.trim(),
-                        promoCode: appliedPromo ? appliedPromo.code : '',
-                        acceptedTerms: acceptTerms,
+                        phone: pendingSubPayload.display,
+                        code,
                         clientMeta: getClientMeta(),
                     }),
                 });
                 const data = await res.json().catch(() => ({}));
-                if (!res.ok) throw new Error(apiErr(data, 'Failed to subscribe'));
+                if (!res.ok) throw new Error(apiErr(data, 'Verification failed'));
 
+                if (subResendTimer) clearInterval(subResendTimer);
+                document.getElementById('subConfirmForm').style.display = 'none';
+                document.getElementById('subscribeForm').style.display = 'block';
                 document.getElementById('subSuccessTitle').textContent = data.alreadyRegistered
                     ? I18N.t('subOkUpdated')
                     : I18N.t('subOkNew');
@@ -411,9 +530,10 @@
                     price: fmtMoney(data.pricing ? data.pricing.finalPrice : 0),
                 });
                 okBox.style.display = 'block';
-                nameInput.value = '';
-                phoneInput.value = '';
+                document.getElementById('subName').value = '';
+                document.getElementById('subPhone').value = '';
                 document.getElementById('acceptTerms').checked = false;
+                pendingSubPayload = null;
                 if (appliedPromo) {
                     document.getElementById('removePromoBtn').click();
                 }
@@ -422,7 +542,7 @@
                 errBox.style.display = 'block';
             } finally {
                 btn.disabled = false;
-                btn.textContent = I18N.t('subBtn');
+                btn.textContent = I18N.t('subConfirmBtn');
             }
         });
 

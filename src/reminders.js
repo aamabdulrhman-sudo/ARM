@@ -34,8 +34,17 @@ async function processDue() {
     const now = Date.now();
     const due = db.dueReminders(now);
     for (const appt of due) {
+        if (!db.getContactByJidOrPhone(appt.chat_jid)) {
+            console.log(`🚫 تخطي تذكير الموعد ${appt.id} — الرقم غير موجود في قائمة المشتركين: ${appt.chat_jid}`);
+            db.cancelAllForChat(appt.chat_jid);
+            continue;
+        }
         try {
-            await messenger.send(appt.chat_jid, reminderText(appt, appt.stage));
+            const sent = await messenger.send(appt.chat_jid, reminderText(appt, appt.stage));
+            if (!sent) {
+                db.cancelAllForChat(appt.chat_jid);
+                continue;
+            }
             const next = nextReminderFor(new Date(appt.event_at), appt.stage);
             db.updateReminder(appt.id, appt.stage + 1, next ? next.at.getTime() : null, 'active');
         } catch (err) {

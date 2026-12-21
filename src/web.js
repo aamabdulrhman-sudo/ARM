@@ -17,6 +17,7 @@ const OTP_MAX_PER_HOUR = 5;
 const OTP_MAX_ATTEMPTS = 5;
 
 const sessions = new Map();
+const subscribeOtps = new Map();
 const unsubscribeOtps = new Map();
 
 function hashOtp(code) {
@@ -276,6 +277,13 @@ function createServer() {
     });
 
     app.post('/api/subscribe', (req, res) => {
+        return res.status(400).json({
+            error: 'يجب تأكيد رقم الجوال عبر رمز التأكيد المرسل على واتساب أولًا',
+            errorEn: 'Phone number confirmation via WhatsApp verification code is required',
+        });
+    });
+
+    app.post('/api/subscribe/request', async (req, res) => {
         const name = String((req.body && req.body.name) || '').trim().slice(0, 120);
         const rawPhone = String((req.body && req.body.phone) || '').trim();
         const rawPromo = String((req.body && req.body.promoCode) || '').trim();
@@ -287,14 +295,19 @@ function createServer() {
             });
         }
         if (name.length < 2) {
-            return res.status(400).json({ error: 'يرجى إدخال الاسم (حرفين على الأقل)', errorEn: 'Please enter your name (at least 2 characters)' });
+            return res.status(400).json({
+                error: 'يرجى إدخال الاسم (حرفين على الأقل)',
+                errorEn: 'Please enter your name (at least 2 characters)',
+            });
         }
         const phone = normalizePhone(rawPhone);
         if (!/^\d{10,15}$/.test(phone)) {
-            return res.status(400).json({ error: 'يرجى إدخال رقم جوال صحيح (مثل 05XXXXXXXX أو 9665XXXXXXXX)', errorEn: 'Please enter a valid phone number (e.g. 9665XXXXXXXX)' });
+            return res.status(400).json({
+                error: 'يرجى إدخال رقم جوال صحيح (مثل 05XXXXXXXX أو 9665XXXXXXXX)',
+                errorEn: 'Please enter a valid phone number (e.g. 9665XXXXXXXX)',
+            });
         }
 
-        const plan = db.getPlan();
         let promoRow = null;
         if (rawPromo) {
             const check = validatePromo(rawPromo);
@@ -303,23 +316,162 @@ function createServer() {
             }
             promoRow = check.promo;
         }
-        const pricing = computePricing(plan, promoRow);
+
+        const wa = bot.getStatus();
+        if (!wa.connected && !messenger.isMetaEnabled()) {
+            return res.status(503).json({
+                error: 'خدمة واتساب غير متصلة حاليًا — يرجى المحاولة بعد قليل',
+                errorEn: 'WhatsApp service is currently disconnected — please try again shortly',
+            });
+        }
+
         const jid = `${phone}@c.us`;
-        const { existed } = db.upsertContact(jid, name, true, {
+        const now = Date.now();
+        const prev = subscribeOtps.get(jid);
+        if (prev) {
+            const sinceLast = now - prev.lastSentAt;
+            if (sinceLast < OTP_COOLDOWN_MS) {
+                const waitSec = Math.ceil((OTP_COOLDOWN_MS - sinceLast) / 1000);
+                return res.status(429).json({
+                    error: `تم إرسال رمز تأكيد مؤخرًا — انتظر ${waitSec} ثانية قبل طلب رمز جديد`,
+                    errorEn: `A confirmation code was recently sent — wait ${waitSec}s before requesting another`,
+                    retryAfterSeconds: waitSec,
+                });
+            }
+            const inSameHour = (now - prev.hourWindowStart) < OTP_HOUR_MS;
+            if (inSameHour && prev.hourCount >= OTP_MAX_PER_HOUR) {
+                return res.status(429).json({
+                    error: 'تجاوزت الحد الأقصى لطلبات رمز التأكيد خلال ساعة — حاول لاحقًا',
+                    errorEn: 'Too many confirmation code requests this hour — please try again later',
+                });
+            }
+        }
+
+        const code = String(crypto.randomInt(100000, 1000000));
+        const otpMessage = [
+            '🔐 رمز تأكيد اشتراكك في منصة مواعيد:',
+            `*${code}*`,
+            '',
+            `الاسم: ${name}`,
+            'الرمز صالح لمدة 5 دقائق.',
+            'إذا لم تطلب الاشتراك، تجاهل هذه الرسالة ولن يتم تسجيل رقمك.',
+        ].join('\n');
+
+        try {
+            await messenger.send(jid, otpMessage, { allowNonSubscriber: true, reason: 'subscribe_otp' });
+        } catch (err) {
+            const msg = err && err.message ? err.message : 'تعذر إرسال رمز التأكيد عبر واتساب';
+            return res.status(502).json({
+                error: `تعذر إرسال رمز التأكيد عبر واتساب: ${msg}`,
+                errorEn: `Failed to send confirmation code via WhatsApp: ${msg}`,
+            });
+        }
+
+        const inSameHour = prev && (now - prev.hourWindowStart) < OTP_HOUR_MS;
+        subscribeOtps.set(jid, {
+            codeHash: hashOtp(code),
+            name,
+            phone,
+            jid,
+            promoCode: promoRow ? promoRow.code : '',
+            acceptedTerms: true,
+            expiresAt: now + OTP_TTL_MS,
+            attempts: 0,
+            lastSentAt: now,
+            hourWindowStart: inSameHour ? prev.hourWindowStart : now,
+            hourCount: inSameHour ? prev.hourCount + 1 : 1,
+        });
+
+        res.json({
+            ok: true,
+            display: phone,
+            name,
+            expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+            cooldownSeconds: Math.floor(OTP_COOLDOWN_MS / 1000),
+        });
+    });
+
+    app.post('/api/subscribe/confirm', (req, res) => {
+        const rawPhone = String((req.body && req.body.phone) || '').trim();
+        const rawCode = String((req.body && req.body.code) || '').trim();
+        const phone = normalizePhone(rawPhone);
+        const code = normalizeDigits(rawCode).replace(/\D/g, '');
+
+        if (!/^\d{10,15}$/.test(phone)) {
+            return res.status(400).json({ error: 'رقم الجوال غير صحيح', errorEn: 'Invalid phone number' });
+        }
+        if (!/^\d{6}$/.test(code)) {
+            return res.status(400).json({
+                error: 'أدخل رمز التأكيد المكوّن من 6 أرقام',
+                errorEn: 'Enter the 6-digit confirmation code',
+            });
+        }
+
+        const jid = `${phone}@c.us`;
+        const record = subscribeOtps.get(jid);
+        if (!record) {
+            return res.status(400).json({
+                error: 'لا يوجد رمز تأكيد نشط لهذا الرقم — اطلب رمزًا جديدًا',
+                errorEn: 'No active confirmation code for this number — please request a new one',
+            });
+        }
+        if (Date.now() > record.expiresAt) {
+            subscribeOtps.delete(jid);
+            return res.status(400).json({
+                error: 'انتهت صلاحية رمز التأكيد — اطلب رمزًا جديدًا',
+                errorEn: 'Confirmation code expired — please request a new one',
+            });
+        }
+
+        const candidate = hashOtp(code);
+        const valid = candidate.length === record.codeHash.length
+            && crypto.timingSafeEqual(candidate, record.codeHash);
+
+        if (!valid) {
+            record.attempts += 1;
+            const remaining = OTP_MAX_ATTEMPTS - record.attempts;
+            if (remaining <= 0) {
+                subscribeOtps.delete(jid);
+                return res.status(429).json({
+                    error: 'تجاوزت عدد المحاولات المسموحة — اطلب رمز تأكيد جديد',
+                    errorEn: 'Too many failed attempts — please request a new confirmation code',
+                });
+            }
+            return res.status(400).json({
+                error: `رمز التأكيد غير صحيح (متبقي ${remaining} محاولات)`,
+                errorEn: `Incorrect confirmation code (${remaining} attempts remaining)`,
+            });
+        }
+
+        let promoRow = null;
+        if (record.promoCode) {
+            const check = validatePromo(record.promoCode);
+            if (!check.ok) {
+                subscribeOtps.delete(jid);
+                return res.status(400).json({ error: check.error, errorEn: check.errorEn });
+            }
+            promoRow = check.promo;
+        }
+
+        subscribeOtps.delete(jid);
+        const plan = db.getPlan();
+        const pricing = computePricing(plan, promoRow);
+        const { existed } = db.upsertContact(jid, record.name, true, {
             promoCode: promoRow ? promoRow.code : '',
             finalPrice: pricing.finalPrice,
         });
         if (promoRow) {
             db.incrementPromoUsage(promoRow.id);
         }
+
         const clientInfo = extractClientInfo(req);
         db.addActivityLog({
             action: 'add',
             actor: 'customer',
-            source: existed ? 'resubscribe' : 'subscribe',
+            source: existed ? 'otp_resubscribe' : 'otp_subscribe',
             jid,
             phone,
-            name,
+            name: record.name,
             ip: clientInfo.ip,
             userAgent: clientInfo.userAgent,
             deviceFingerprint: clientInfo.deviceFingerprint,
@@ -327,6 +479,7 @@ function createServer() {
                 finalPrice: pricing.finalPrice,
                 promoCode: promoRow ? promoRow.code : '',
                 acceptedTerms: true,
+                otpVerified: true,
                 termsVersion: '2026-v1',
                 deviceSummary: clientInfo.deviceSummary,
                 deviceId: clientInfo.deviceId,
@@ -338,12 +491,21 @@ function createServer() {
                 referer: clientInfo.referer,
             },
         });
+
+        const welcomeMessage = [
+            `✅ أهلًا ${record.name}! تم تأكيد اشتراكك في منصة مواعيد بنجاح.`,
+            '',
+            'يمكنك الآن إرسال مواعيدك هنا مباشرة (نصًا أو صورة أو PDF) وسأقوم بتسجيلها وتذكيرك بها تلقائيًا.',
+            'أرسل "مساعدة" في أي وقت لمعرفة الأوامر السريعة.',
+        ].join('\n');
+        messenger.send(jid, welcomeMessage).catch(() => {});
+
         res.json({
             ok: true,
             alreadyRegistered: existed,
             jid,
             display: phone,
-            name,
+            name: record.name,
             promoCode: promoRow ? promoRow.code : '',
             pricing,
         });
@@ -457,6 +619,7 @@ function createServer() {
         unsubscribeOtps.delete(jid);
         const contact = db.getContact(jid);
         db.deleteContact(jid);
+        bot.clearPending(jid);
         const cancelledAppointments = db.cancelAllForChat(jid);
 
         const clientInfo = extractClientInfo(req);
@@ -485,6 +648,7 @@ function createServer() {
         messenger.send(
             jid,
             '✅ تم إلغاء اشتراكك في مواعيد وحذف رقمك من القائمة وإيقاف التذكيرات القادمة. نسعد بعودتك في أي وقت.',
+            { allowNonSubscriber: true, reason: 'unsubscribe_confirmation' },
         ).catch(() => {});
 
         res.json({
@@ -781,6 +945,7 @@ function createServer() {
             const allContacts = db.getContacts();
             db.clearContacts();
             for (const c of allContacts) {
+                bot.clearPending(c.jid);
                 const cancelledAppointments = db.cancelAllForChat(c.jid);
                 db.addActivityLog({
                     action: 'remove',
@@ -805,6 +970,7 @@ function createServer() {
         if (!jid) return res.status(400).json({ error: 'jid مطلوب' });
         const existing = db.getContact(jid);
         db.deleteContact(jid);
+        bot.clearPending(jid);
         const cancelledAppointments = db.cancelAllForChat(jid);
         if (existing) {
             db.addActivityLog({

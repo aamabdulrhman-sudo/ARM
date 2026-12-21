@@ -176,8 +176,44 @@ function upsertContact(jid, name, overwriteName = false, extra = null) {
     return { existed: Boolean(existing) };
 }
 
+function normalizeDigits(raw) {
+    const arabicDigits = {
+        '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4',
+        '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
+        '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4',
+        '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
+    };
+    return String(raw || '').replace(/[٠-٩۰-۹]/g, (d) => arabicDigits[d] || d);
+}
+
+function normalizePhone(raw) {
+    let s = normalizeDigits(raw).replace(/\D/g, '');
+    if (s.startsWith('00')) s = s.slice(2);
+    if (/^05\d{8}$/.test(s)) s = '966' + s.slice(1);
+    return s;
+}
+
 function getContact(jid) {
     return db.prepare('SELECT jid, name, updated_at, promo_code, final_price FROM contacts WHERE jid = ?').get(jid) || null;
+}
+
+function getContactByJidOrPhone(rawJidOrPhone) {
+    const raw = String(rawJidOrPhone || '').trim();
+    if (!raw) return null;
+    const direct = getContact(raw);
+    if (direct) return direct;
+    // Do not treat WhatsApp LIDs, groups, or newsletters as phone numbers directly
+    if (raw.includes('@') && !raw.endsWith('@c.us') && !raw.endsWith('@s.whatsapp.net')) {
+        return null;
+    }
+    const phonePart = raw.includes('@') ? raw.split('@')[0] : raw;
+    const normalized = normalizePhone(phonePart);
+    if (!/^\d{10,15}$/.test(normalized)) return null;
+    return getContact(`${normalized}@c.us`);
+}
+
+function isSubscribed(rawJidOrPhone) {
+    return Boolean(getContactByJidOrPhone(rawJidOrPhone));
 }
 
 function getContacts() {
@@ -380,7 +416,7 @@ function getActivityLogStats() {
 
 module.exports = {
     init, addAppointment, listActive, getById, cancel, cancelAllForChat, dueReminders, updateReminder, markPast,
-    getOwner, setOwner, upsertContact, getContact, getContacts, deleteContact, clearContacts, getAppointmentSummary, listByChat,
+    getOwner, setOwner, upsertContact, getContact, getContactByJidOrPhone, isSubscribed, getContacts, deleteContact, clearContacts, getAppointmentSummary, listByChat,
     getSetting, setSetting, deleteSetting,
     getPlan, savePlan, listPromoCodes, getPromoByCode, createPromoCode, togglePromoCode, deletePromoCode, incrementPromoUsage,
     addActivityLog, listActivityLogs, getActivityLogStats,
