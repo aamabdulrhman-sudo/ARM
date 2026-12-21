@@ -8,18 +8,19 @@ const db = require('./db');
 const dates = require('./dates');
 const parser = require('./parser');
 const gemini = require('./gemini');
+const agent = require('./agent');
 const queries = require('./queries');
 const messenger = require('./messenger');
 const reminders = require('./reminders');
 const { config } = require('./config');
 
 const HELP_TEXT = [
-    '🤖 بوت مواعيد — ذكي وبدون أوامر ثابتة',
+    '🤖 الوكيل الذكي لمنصة مواعيد — يفهمك بطبيعتك',
     '',
-    '• اكتب موعدك: "مقابلة مع ABC يوم 20/12 الساعة 10"',
-    '• اسأل بلغة طبيعية: "وش مواعيدي هذا الاسبوع؟"',
-    '• أرسل صورة أو PDF فيها الموعد وأرسله معاه',
-    '• بدون تاريخ؟ اسأل: "ضيف تنسيق اجتماع لجنة" وأسألك متى',
+    '• اكتب موعدك نصًا: "مقابلة مع شركة أفق يوم 20/12 الساعة 10"',
+    '• أرسل رسالة صوتية بموعدك أو سؤالك وسأفهمها فورًا',
+    '• أرسل صورة أو ملف PDF (تذكرة، بطاقة موعد، جدول) وسأقرأه وأسجّله',
+    '• اسأل أو عدّل بحرية: "وش مواعيدي هذا الأسبوع؟" أو "أجّل موعد الطبيب لبكرة الساعة 6"',
     '',
     'أوامر سريعة (اختيارية): موعودي | حذف 2 | مساعدة',
 ].join('\n');
@@ -305,6 +306,7 @@ async function handleMedia(msg, jid) {
 function clearPending(jid) {
     if (!jid) return;
     pending.delete(jid);
+    try { db.clearChatHistory(jid); } catch {}
 }
 
 async function resolveSubscriberJid(msg) {
@@ -351,12 +353,48 @@ async function handleMessage(msg) {
         return;
     }
     const jid = subscriber.jid;
+    const subscriberName = (subscriber.contact && subscriber.contact.name) || '';
+    const text = String(msg.caption || msg.body || '').trim();
 
-    if (msg.hasMedia) return handleMedia(msg, jid);
+    let downloadedMedia = null;
+    if (msg.hasMedia) {
+        try {
+            downloadedMedia = await msg.downloadMedia();
+        } catch (err) {
+            console.error('تعذر تنزيل المرفق:', err && err.message ? err.message : err);
+            return messenger.send(jid, 'تعذر تنزيل المرفق — يرجى إعادة الإرسال مرة أخرى');
+        }
+        if (!downloadedMedia || !downloadedMedia.data) {
+            return messenger.send(jid, 'المرفق فارغ — يرجى المحاولة مرة أخرى');
+        }
+    }
 
-    const text = (msg.body || '').trim();
-    if (!text) return;
+    if (!downloadedMedia && !text) return;
 
+    // Smart Multimodal AI Agent (handles text, voice/audio, images, PDFs, memory, and tools)
+    if (agent.isEnabled()) {
+        try {
+            const res = await agent.runAgent({
+                jid,
+                subscriberName,
+                text,
+                media: downloadedMedia,
+            });
+            if (res && res.handled && res.reply) {
+                return messenger.send(jid, res.reply);
+            }
+        } catch (err) {
+            console.error('❌ تعذر تنفيذ الوكيل الذكي:', err && err.message ? err.message : err);
+            if (downloadedMedia) {
+                return messenger.send(jid, 'حدث خلل مؤقت أثناء قراءة المرفق بالوكيل الذكي — يرجى المحاولة بعد لحظات أو كتابة تفاصيل الموعد نصًا.');
+            }
+            // For plain text, fall through gracefully to local command parser
+        }
+    } else if (downloadedMedia) {
+        return messenger.send(jid, 'ميزة قراءة الصور والصوت وملفات PDF تحتاج تفعيل الوكيل الذكي (Gemini API) من لوحة المشرف. يمكنك حاليًا كتابة الموعد نصًا وسأسجله.');
+    }
+
+    // Local fallback when AI Agent is disabled or temporarily unavailable
     const intent = parser.parseMessage(text);
     if (intent.type === 'list') return sendList(jid, null);
     if (intent.type === 'delete') return handleDeleteById(jid, intent.id);
@@ -381,25 +419,11 @@ async function handleMessage(msg) {
         }
     }
 
-    if (config.geminiApiKey) {
-        const u = await gemini.understand(text);
-        if (u) {
-            if (u.intent === 'list') return sendList(jid, u.range || null);
-            if (u.intent === 'help') return messenger.send(jid, HELP_TEXT);
-            if (u.intent === 'delete') return handleDeleteByQuery(jid, u.query || text);
-            if (u.intent === 'add') {
-                if (u.date) {
-                    const d = new Date(u.date);
-                    if (!isNaN(d.getTime())) return addAppointment(jid, u.title || 'موعد', d);
-                }
-                if (u.range) {
-                    const d = queries.defaultDateForRange(u.range);
-                    if (d) return addAppointment(jid, u.title || 'موعد', d);
-                }
-                return askDate(jid, u.title || 'الموعد');
-            }
-        }
+    const parsedFree = dates.parseDateTime(text);
+    if (parsedFree.eventAt) {
+        return addAppointment(jid, dates.cleanTitle(text, parsedFree.spans) || 'موعد', parsedFree.eventAt);
     }
+
     return messenger.send(jid, HELP_TEXT);
 }
 

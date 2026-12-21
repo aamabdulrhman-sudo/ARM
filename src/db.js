@@ -85,6 +85,14 @@ function init() {
         CREATE INDEX IF NOT EXISTS idx_pay_orders_created ON payment_orders(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_pay_orders_link ON payment_orders(stream_payment_link_id);
         CREATE INDEX IF NOT EXISTS idx_pay_orders_status ON payment_orders(status, created_at DESC);
+        CREATE TABLE IF NOT EXISTS chat_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chat_jid TEXT NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('user', 'model')),
+            content TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_chat_history_jid ON chat_history(chat_jid, id DESC);
     `);
 
     const contactCols = new Set(db.prepare('PRAGMA table_info(contacts)').all().map((c) => c.name));
@@ -133,6 +141,50 @@ function cancel(id, chatJid) {
     if (!row || row.chat_jid !== chatJid || row.status !== 'active') return false;
     db.prepare("UPDATE appointments SET status = 'cancelled', next_reminder_at = NULL WHERE id = ?").run(id);
     return true;
+}
+
+function updateAppointment(id, chatJid, { title, eventAtMs, stage, nextReminderAtMs }) {
+    const row = getById(id);
+    if (!row || row.chat_jid !== chatJid || row.status !== 'active') return null;
+    const nextTitle = title ? String(title).trim().slice(0, 200) : row.title;
+    const nextEventAt = Number.isFinite(Number(eventAtMs)) ? Number(eventAtMs) : Number(row.event_at);
+    const nextStage = Number.isFinite(Number(stage)) ? Number(stage) : Number(row.stage);
+    const nextRem = nextReminderAtMs !== undefined ? nextReminderAtMs : row.next_reminder_at;
+    db.prepare(`
+        UPDATE appointments
+        SET title = ?, event_at = ?, stage = ?, next_reminder_at = ?
+        WHERE id = ? AND chat_jid = ?
+    `).run(nextTitle, nextEventAt, nextStage, nextRem, id, chatJid);
+    return getById(id);
+}
+
+function addChatMessage(chatJid, role, content) {
+    const clean = String(content || '').trim().slice(0, 3000);
+    if (!clean || (role !== 'user' && role !== 'model')) return;
+    db.prepare('INSERT INTO chat_history (chat_jid, role, content, created_at) VALUES (?, ?, ?, ?)')
+        .run(String(chatJid), role, clean, Date.now());
+    // Keep only the latest 24 messages per subscriber
+    db.prepare(`
+        DELETE FROM chat_history
+        WHERE chat_jid = ? AND id NOT IN (
+            SELECT id FROM chat_history WHERE chat_jid = ? ORDER BY id DESC LIMIT 24
+        )
+    `).run(String(chatJid), String(chatJid));
+}
+
+function getChatHistory(chatJid, limit = 12) {
+    const safeLimit = Math.min(24, Math.max(1, parseInt(limit, 10) || 12));
+    const rows = db.prepare(`
+        SELECT role, content, created_at FROM chat_history
+        WHERE chat_jid = ?
+        ORDER BY id DESC
+        LIMIT ?
+    `).all(String(chatJid), safeLimit);
+    return rows.reverse();
+}
+
+function clearChatHistory(chatJid) {
+    db.prepare('DELETE FROM chat_history WHERE chat_jid = ?').run(String(chatJid));
 }
 
 function cancelAllForChat(chatJid) {
@@ -431,6 +483,48 @@ function saveSenderSettings(settings) {
     return getSenderSettings();
 }
 
+const VALID_GEMINI_MODELS = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.5-flash',
+    'gemini-3.8-flash',
+    'gemini-flash-latest',
+];
+
+function defaultAgentSettings() {
+    return {
+        enabled: true,
+        apiKey: config.geminiApiKey || '',
+        model: config.geminiModel || 'gemini-3.5-flash-lite',
+        customInstructions: '',
+        maxHistory: 12,
+    };
+}
+
+function getAgentSettings() {
+    const def = defaultAgentSettings();
+    const raw = getSetting('agent_settings');
+    if (!raw) return def;
+    try {
+        const p = JSON.parse(raw);
+        let model = String(p.model || def.model).trim();
+        if (!model) model = 'gemini-3.5-flash-lite';
+        return {
+            enabled: p.enabled !== undefined ? Boolean(p.enabled) : def.enabled,
+            apiKey: String(p.apiKey || '').trim() || def.apiKey,
+            model,
+            customInstructions: String(p.customInstructions || '').trim().slice(0, 1500),
+            maxHistory: Math.min(24, Math.max(2, parseInt(p.maxHistory, 10) || def.maxHistory)),
+        };
+    } catch {
+        return def;
+    }
+}
+
+function saveAgentSettings(settings) {
+    setSetting('agent_settings', JSON.stringify(settings));
+    return getAgentSettings();
+}
+
 function createPaymentOrder(order) {
     const now = Date.now();
     db.prepare(`
@@ -598,11 +692,13 @@ function getActivityLogStats() {
 }
 
 module.exports = {
-    init, addAppointment, listActive, getById, cancel, cancelAllForChat, dueReminders, updateReminder, markPast,
+    init, addAppointment, listActive, getById, cancel, cancelAllForChat, updateAppointment, dueReminders, updateReminder, markPast,
+    addChatMessage, getChatHistory, clearChatHistory,
     getOwner, setOwner, upsertContact, getContact, getContactByJidOrPhone, isSubscribed, getContacts, deleteContact, clearContacts, getAppointmentSummary, listByChat,
     getSetting, setSetting, deleteSetting,
     getPlan, savePlan,
     getSenderSettings, saveSenderSettings,
+    getAgentSettings, saveAgentSettings, VALID_GEMINI_MODELS,
     getStreamPaySettings, saveStreamPaySettings,
     createPaymentOrder, getPaymentOrder, getPaymentOrderByLinkId, getPaymentOrderByInvoiceId,
     markPaymentOrderPaid, markPaymentOrderFailed, listPaymentOrders,

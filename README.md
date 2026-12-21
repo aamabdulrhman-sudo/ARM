@@ -72,7 +72,8 @@ src/
   messenger.js  — طبقة الإرسال (whatsapp-web.js / Meta Cloud API) مع حصر الإرسال للمشتركين فقط
   streampay.js  — تكامل بوابة الدفع StreamPay (API v2 + Payment Links + Webhooks HMAC-SHA256)
   reminders.js  — جدولة وإرسال التذكيرات التلقائية
-  gemini.js     — الفهم الذكي للرسائل والصور وPDF
+  agent.js      — الوكيل الذكي متعدد الوسائط (نص + صوت + صور + PDF) مع أدوات إدارة المواعيد وذاكرة المحادثة
+  gemini.js     — طبقة Gemini المساعدة
   dates.js      — محلل التواريخ العربي (ميلادي وهجري)
   parser.js     — الأوامر السريعة المحلية
   queries.js    — فترات الاستعلام ومطابقة العناوين

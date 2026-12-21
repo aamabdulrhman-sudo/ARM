@@ -6,6 +6,7 @@ const dates = require('./dates');
 const bot = require('./bot');
 const messenger = require('./messenger');
 const streampay = require('./streampay');
+const agent = require('./agent');
 const { config } = require('./config');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -1144,6 +1145,79 @@ function createServer() {
             settings: saved,
             whatsappProfileUpdated: applied.whatsappProfileUpdated,
         });
+    });
+
+    app.get('/api/admin/agent', requireAuth, (req, res) => {
+        const s = db.getAgentSettings();
+        res.json({
+            settings: {
+                enabled: Boolean(s.enabled),
+                model: s.model,
+                hasApiKey: Boolean(s.apiKey),
+                configured: Boolean(s.enabled && s.apiKey),
+                customInstructions: s.customInstructions || '',
+                maxHistory: s.maxHistory,
+                models: db.VALID_GEMINI_MODELS,
+            },
+        });
+    });
+
+    app.put('/api/admin/agent', requireAuth, (req, res) => {
+        const body = req.body || {};
+        const current = db.getAgentSettings();
+        const enabled = Boolean(body.enabled);
+        const apiKey = body.clearApiKey
+            ? ''
+            : (String(body.apiKey || '').trim() || current.apiKey);
+        const rawModel = String(body.model || current.model || 'gemini-3.5-flash-lite').trim();
+        const model = db.VALID_GEMINI_MODELS.includes(rawModel) ? rawModel : 'gemini-3.5-flash-lite';
+        const customInstructions = String(body.customInstructions !== undefined ? body.customInstructions : current.customInstructions)
+            .trim()
+            .slice(0, 1500);
+        const maxHistory = Math.min(24, Math.max(2, parseInt(body.maxHistory || current.maxHistory, 10) || 12));
+
+        if (enabled && !apiKey) {
+            return res.status(400).json({
+                error: 'يرجى إدخال مفتاح Gemini API لتفعيل الوكيل الذكي',
+                errorEn: 'Please enter a Gemini API key to enable the AI agent',
+            });
+        }
+
+        const saved = db.saveAgentSettings({
+            enabled,
+            apiKey,
+            model,
+            customInstructions,
+            maxHistory,
+        });
+        res.json({
+            ok: true,
+            settings: {
+                enabled: Boolean(saved.enabled),
+                model: saved.model,
+                hasApiKey: Boolean(saved.apiKey),
+                configured: Boolean(saved.enabled && saved.apiKey),
+                customInstructions: saved.customInstructions || '',
+                maxHistory: saved.maxHistory,
+                models: db.VALID_GEMINI_MODELS,
+            },
+        });
+    });
+
+    app.post('/api/admin/agent/test', requireAuth, async (req, res) => {
+        const body = req.body || {};
+        try {
+            const result = await agent.testAgent({
+                apiKey: String(body.apiKey || '').trim(),
+                model: String(body.model || '').trim(),
+            });
+            res.json(result);
+        } catch (err) {
+            res.status(502).json({
+                error: `فشل اختبار الوكيل الذكي: ${err && err.message ? err.message : 'خطأ غير معروف'}`,
+                errorEn: `AI Agent test failed: ${err && err.message ? err.message : 'Unknown error'}`,
+            });
+        }
     });
 
     app.get('/api/admin/streampay', requireAuth, (req, res) => {
