@@ -241,6 +241,136 @@
             <div id="promoTableWrap" style="margin-top:20px; overflow-x:auto;"></div>
         </div>
 
+        <!-- بطاقة إعدادات بوابة الدفع StreamPay -->
+        <div class="card" id="streamPayCard">
+            <div class="wa-header">
+                <div>
+                    <h2 data-i18n="spTitle">بوابة الدفع الإلكتروني (StreamPay)</h2>
+                    <div class="muted" data-i18n="spSub">اربط حسابك في streampay.sa لتفعيل الدفع الإلكتروني بعد تأكيد رقم الجوال عبر واتساب. فعّل وسائل الدفع (مدى، Apple Pay، فيزا، ماستركارد) من لوحة StreamPay ← «طرق الدفع».</div>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    <span class="badge past" id="spStatusBadge" data-i18n="spStatusDisabled">غير مفعّلة</span>
+                    <span class="badge past" id="spModeBadge" data-i18n="spStatusSandbox">وضع تجريبي (Sandbox)</span>
+                </div>
+            </div>
+
+            <div class="webhook-url-box">
+                <div>
+                    <div style="font-size:12.5px; font-weight:700; margin-bottom:4px;" data-i18n="spWebhookUrlTitle">رابط Webhook لإضافته في StreamPay ← الإعدادات ← Webhooks:</div>
+                    <code id="spWebhookUrlDisplay">http://localhost:3900/api/webhooks/streampay</code>
+                    <div class="muted" style="font-size:12px; margin-top:4px;" data-i18n="spWebhookEventsHint">الأحداث المقترح تفعيلها: PAYMENT_SUCCEEDED, PAYMENT_FAILED, PAYMENT_LINK_PAY_ATTEMPT_FAILED, INVOICE_COMPLETED</div>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline" id="copySpWebhookBtn" data-i18n="spCopyWebhookBtn">نسخ رابط Webhook</button>
+            </div>
+
+            <form id="streamPayForm">
+                <div class="form-grid">
+                    <div>
+                        <label for="spEnabled" data-i18n="spEnableLabel">حالة بوابة الدفع</label>
+                        <select id="spEnabled">
+                            <option value="false" data-i18n="spEnableOff">معطّلة (الاشتراك بدون دفع إلكتروني)</option>
+                            <option value="true" data-i18n="spEnableOn">مفعّلة (الدفع عبر StreamPay)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="spMode" data-i18n="spModeLabel">بيئة العمل (من لوحة StreamPay)</label>
+                        <select id="spMode">
+                            <option value="sandbox" data-i18n="spModeSandbox">تجريبي (Sandbox)</option>
+                            <option value="live" data-i18n="spModeLive">مباشر (Live / Production)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="spCurrency" data-i18n="spCurrencyLabel">العملة</label>
+                        <select id="spCurrency">
+                            <option value="SAR">SAR</option>
+                            <option value="AED">AED</option>
+                            <option value="KWD">KWD</option>
+                            <option value="BHD">BHD</option>
+                            <option value="OMR">OMR</option>
+                            <option value="QAR">QAR</option>
+                            <option value="USD">USD</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="spBillingType" data-i18n="spBillingTypeLabel">نوع الفوترة في StreamPay</label>
+                        <select id="spBillingType">
+                            <option value="ONE_OFF" data-i18n="spBillingOneOff">دفعة واحدة (ONE_OFF)</option>
+                            <option value="RECURRING" data-i18n="spBillingRecurring">اشتراك شهري متكرر (RECURRING)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-grid">
+                    <div>
+                        <label for="spApiKey" data-i18n="spApiKeyLabel">مفتاح API (API Key)</label>
+                        <input type="text" id="spApiKey" dir="ltr" placeholder="sp_live_... / api-key" autocomplete="off">
+                    </div>
+                    <div>
+                        <label for="spApiSecret" data-i18n="spApiSecretLabel">المفتاح السري (API Secret)</label>
+                        <input type="password" id="spApiSecret" dir="ltr" placeholder="••••••••••••••••" autocomplete="new-password">
+                        <div class="secret-hint" id="spApiSecretHint"></div>
+                    </div>
+                </div>
+
+                <div class="form-grid">
+                    <div>
+                        <label for="spWebhookSecret" data-i18n="spWebhookSecretLabel">مفتاح توقيع Webhook السري (Webhook Secret)</label>
+                        <input type="password" id="spWebhookSecret" dir="ltr" placeholder="whsec_..." autocomplete="new-password">
+                        <div class="secret-hint" id="spWebhookSecretHint"></div>
+                    </div>
+                    <div>
+                        <label for="spPublicBaseUrl" data-i18n="spPublicUrlLabel">رابط الموقع العام (للتحويل بعد الدفع وWebhook)</label>
+                        <input type="url" id="spPublicBaseUrl" dir="ltr" placeholder="https://mawaid.example.com">
+                    </div>
+                </div>
+
+                <div class="form-grid">
+                    <div>
+                        <label for="spBaseUrl" data-i18n="spBaseUrlLabel">رابط StreamPay API Base URL</label>
+                        <input type="url" id="spBaseUrl" dir="ltr" placeholder="https://stream-app-service.streampay.sa/api/v2">
+                    </div>
+                    <div>
+                        <label for="spBranchId" data-i18n="spBranchIdLabel">معرّف الفرع (Branch ID — اختياري)</label>
+                        <input type="text" id="spBranchId" dir="ltr" placeholder="x-branch-id (optional)">
+                    </div>
+                    <div>
+                        <label for="spProductId" data-i18n="spProductIdLabel">معرّف المنتج في StreamPay (اختياري)</label>
+                        <input type="text" id="spProductId" dir="ltr" placeholder="product uuid (optional)">
+                        <div class="secret-hint" data-i18n="spProductIdHint">اتركه فارغًا لينشئ النظام المنتج تلقائيًا بنفس السعر النهائي بعد الخصومات.</div>
+                    </div>
+                </div>
+
+                <div style="margin-top:12px;">
+                    <label data-i18n="spMethodsLabel">شعارات طرق الدفع المعروضة للعملاء في صفحة الاشتراك (تُفعّل فعليًا من StreamPay ← طرق الدفع)</label>
+                    <div class="methods-grid" id="spMethodsGrid">
+                        <label><input type="checkbox" value="MADA" checked> مدى (mada)</label>
+                        <label><input type="checkbox" value="APPLE_PAY" checked> Apple Pay</label>
+                        <label><input type="checkbox" value="VISA" checked> Visa</label>
+                        <label><input type="checkbox" value="MASTERCARD" checked> Mastercard</label>
+                        <label><input type="checkbox" value="SAMSUNG_PAY" checked> Samsung Pay</label>
+                        <label><input type="checkbox" value="STC_PAY"> STC Pay</label>
+                        <label><input type="checkbox" value="AMEX"> AMEX</label>
+                    </div>
+                </div>
+
+                <label class="checkbox-row" style="margin-top:12px;">
+                    <input type="checkbox" id="spVatExempt">
+                    <span data-i18n="spVatExemptLabel">السعر معفى من ضريبة القيمة المضافة (is_price_exempt_from_vat)</span>
+                </label>
+
+                <div class="error-box" id="spError" style="display:none; margin-top:12px;"></div>
+                <div class="success-box" id="spSuccess" style="display:none; margin-top:12px;"></div>
+
+                <div class="wa-actions" style="margin-top:16px;">
+                    <button type="submit" class="btn btn-sm" id="spSaveBtn" data-i18n="spSaveBtn">حفظ إعدادات StreamPay</button>
+                    <button type="button" class="btn btn-sm btn-outline" id="spTestBtn" data-i18n="spTestBtn">اختبار الاتصال بـ StreamPay</button>
+                </div>
+            </form>
+
+            <h3 style="margin:24px 0 10px; font-size:15.5px;" data-i18n="spOrdersTitle">أحدث طلبات الدفع (StreamPay)</h3>
+            <div id="spOrdersWrap" style="overflow-x:auto;"></div>
+        </div>
+
         <!-- بطاقة الأرقام المسجلة -->
         <div class="card">
             <h2 data-i18n="contactsTitle">الأرقام المسجلة</h2>
@@ -889,15 +1019,216 @@
             };
         }
 
+        let lastStreamPay = null;
+        let lastPayOrders = [];
+
+        function renderStreamPay(s) {
+            if (!s) return;
+            lastStreamPay = s;
+            document.getElementById('spEnabled').value = s.enabled ? 'true' : 'false';
+            document.getElementById('spMode').value = s.mode === 'live' ? 'live' : 'sandbox';
+            document.getElementById('spCurrency').value = s.currency || 'SAR';
+            document.getElementById('spBillingType').value = s.billingType === 'RECURRING' ? 'RECURRING' : 'ONE_OFF';
+            document.getElementById('spApiKey').value = s.apiKey || '';
+            document.getElementById('spApiSecret').value = '';
+            document.getElementById('spWebhookSecret').value = '';
+            document.getElementById('spPublicBaseUrl').value = s.publicBaseUrl || '';
+            document.getElementById('spBaseUrl').value = s.baseUrl || 'https://stream-app-service.streampay.sa/api/v2';
+            document.getElementById('spBranchId').value = s.branchId || '';
+            document.getElementById('spProductId').value = s.productId || '';
+            document.getElementById('spVatExempt').checked = Boolean(s.vatExempt);
+
+            document.getElementById('spApiSecretHint').textContent = s.hasApiSecret
+                ? I18N.t('spSecretSavedHint')
+                : I18N.t('spSecretEmptyHint');
+            document.getElementById('spWebhookSecretHint').textContent = s.hasWebhookSecret
+                ? I18N.t('spSecretSavedHint')
+                : I18N.t('spWebhookSecretHint');
+
+            const whUrl = s.webhookUrl || (window.location.origin + '/api/webhooks/streampay');
+            document.getElementById('spWebhookUrlDisplay').textContent = whUrl;
+
+            const statusBadge = document.getElementById('spStatusBadge');
+            statusBadge.className = 'badge ' + (s.configured ? 'active' : 'past');
+            statusBadge.textContent = s.configured ? I18N.t('spStatusEnabled') : I18N.t('spStatusDisabled');
+
+            const modeBadge = document.getElementById('spModeBadge');
+            modeBadge.className = 'badge ' + (s.mode === 'live' ? 'active' : 'past');
+            modeBadge.textContent = s.mode === 'live' ? I18N.t('spStatusLive') : I18N.t('spStatusSandbox');
+
+            const selected = new Set(Array.isArray(s.paymentMethods) ? s.paymentMethods : []);
+            for (const cb of document.querySelectorAll('#spMethodsGrid input[type="checkbox"]')) {
+                cb.checked = selected.has(cb.value);
+            }
+        }
+
+        function payStatusText(st) {
+            if (st === 'paid') return I18N.t('payStatusPaid');
+            if (st === 'failed') return I18N.t('payStatusFailed');
+            if (st === 'expired') return I18N.t('payStatusExpired');
+            return I18N.t('payStatusPending');
+        }
+
+        function renderPayOrders(rows) {
+            lastPayOrders = rows || [];
+            const wrap = document.getElementById('spOrdersWrap');
+            wrap.innerHTML = '';
+            if (!lastPayOrders.length) {
+                wrap.innerHTML = '<div class="empty">' + I18N.t('spOrdersEmpty') + '</div>';
+                return;
+            }
+            const table = document.createElement('table');
+            table.innerHTML = '<thead><tr>'
+                + '<th>' + I18N.t('spColOrderTime') + '</th>'
+                + '<th>' + I18N.t('colName') + '</th>'
+                + '<th>' + I18N.t('colPhone') + '</th>'
+                + '<th>' + I18N.t('spColOrderAmount') + '</th>'
+                + '<th>' + I18N.t('spColOrderStatus') + '</th>'
+                + '<th>' + I18N.t('spColOrderRef') + '</th>'
+                + '</tr></thead>';
+            const tbody = document.createElement('tbody');
+            for (const o of lastPayOrders) {
+                const tr = document.createElement('tr');
+                const tdTime = document.createElement('td');
+                tdTime.textContent = fmtDateTime(o.createdAt);
+                const tdName = document.createElement('td');
+                tdName.textContent = o.name || '—';
+                const tdPhone = document.createElement('td');
+                tdPhone.innerHTML = '<span class="num-cell"></span>';
+                tdPhone.firstChild.textContent = '+' + o.phone;
+                const tdAmt = document.createElement('td');
+                tdAmt.textContent = fmtMoney(o.finalPrice) + ' ' + (o.currency || 'SAR') + (o.promoCode ? ' (' + o.promoCode + ')' : '');
+                const tdSt = document.createElement('td');
+                const b = document.createElement('span');
+                b.className = 'badge ' + (o.status === 'paid' ? 'active' : (o.status === 'failed' ? 'cancelled' : 'past'));
+                b.textContent = payStatusText(o.status);
+                tdSt.appendChild(b);
+                const tdRef = document.createElement('td');
+                tdRef.className = 'mono';
+                tdRef.style.fontSize = '12px';
+                tdRef.textContent = o.paymentId || o.invoiceId || o.paymentLinkId || o.id.slice(0, 8);
+                tr.append(tdTime, tdName, tdPhone, tdAmt, tdSt, tdRef);
+                tbody.appendChild(tr);
+            }
+            table.appendChild(tbody);
+            wrap.appendChild(table);
+        }
+
+        function loadStreamPay() {
+            fetch('/api/admin/streampay')
+                .then((r) => {
+                    if (r.status === 401 || r.redirected) { location.href = '/login'; return null; }
+                    return r.json();
+                })
+                .then((d) => { if (d && d.settings) renderStreamPay(d.settings); })
+                .catch(() => {});
+        }
+
+        function loadPayOrders() {
+            fetch('/api/admin/payments')
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d) => { if (d && d.rows) renderPayOrders(d.rows); })
+                .catch(() => {});
+        }
+
+        function collectStreamPayForm() {
+            const methods = [];
+            for (const cb of document.querySelectorAll('#spMethodsGrid input[type="checkbox"]')) {
+                if (cb.checked) methods.push(cb.value);
+            }
+            return {
+                enabled: document.getElementById('spEnabled').value === 'true',
+                mode: document.getElementById('spMode').value,
+                currency: document.getElementById('spCurrency').value,
+                billingType: document.getElementById('spBillingType').value,
+                apiKey: document.getElementById('spApiKey').value.trim(),
+                apiSecret: document.getElementById('spApiSecret').value.trim(),
+                webhookSecret: document.getElementById('spWebhookSecret').value.trim(),
+                publicBaseUrl: document.getElementById('spPublicBaseUrl').value.trim(),
+                baseUrl: document.getElementById('spBaseUrl').value.trim(),
+                branchId: document.getElementById('spBranchId').value.trim(),
+                productId: document.getElementById('spProductId').value.trim(),
+                vatExempt: document.getElementById('spVatExempt').checked,
+                paymentMethods: methods,
+            };
+        }
+
+        document.getElementById('copySpWebhookBtn').addEventListener('click', (e) => {
+            const txt = document.getElementById('spWebhookUrlDisplay').textContent.trim();
+            if (txt) copyText(txt, e.currentTarget, 'spCopyWebhookBtn');
+        });
+
+        document.getElementById('streamPayForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById('spSaveBtn');
+            const errBox = document.getElementById('spError');
+            const okBox = document.getElementById('spSuccess');
+            errBox.style.display = 'none';
+            okBox.style.display = 'none';
+            btn.disabled = true;
+            btn.textContent = I18N.t('spSaving');
+
+            try {
+                const res = await fetch('/api/admin/streampay', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(collectStreamPayForm()),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(apiErr(data, 'Failed to save StreamPay settings'));
+                renderStreamPay(data.settings);
+                okBox.textContent = I18N.t('spSavedOk');
+                okBox.style.display = 'block';
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = I18N.t('spSaveBtn');
+            }
+        });
+
+        document.getElementById('spTestBtn').addEventListener('click', async () => {
+            const btn = document.getElementById('spTestBtn');
+            const errBox = document.getElementById('spError');
+            const okBox = document.getElementById('spSuccess');
+            errBox.style.display = 'none';
+            okBox.style.display = 'none';
+            btn.disabled = true;
+            btn.textContent = I18N.t('spTesting');
+
+            try {
+                const res = await fetch('/api/admin/streampay/test', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(collectStreamPayForm()),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(apiErr(data, 'StreamPay connection test failed'));
+                okBox.textContent = I18N.t('spTestOk');
+                okBox.style.display = 'block';
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = I18N.t('spTestBtn');
+            }
+        });
+
         I18N.onChange(() => {
             if (lastStatus) renderWhatsApp(lastStatus);
             if (lastContacts) renderContacts(lastContacts, lastOwner);
+            if (lastStreamPay) renderStreamPay(lastStreamPay);
+            renderPayOrders(lastPayOrders);
             renderPromos(lastPromos);
             updatePlanPreview();
         });
 
         loadPlan();
         loadPromos();
+        loadStreamPay();
+        loadPayOrders();
         loadContacts();
         connectStream();
     </script>

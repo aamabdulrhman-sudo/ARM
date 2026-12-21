@@ -33,6 +33,12 @@
             <a class="btn btn-sm" href="/setup" data-i18n="setupBannerBtn">إنشاء حساب المشرف</a>
         </div>
 
+        <div class="card payment-banner" id="paymentReturnBanner" style="display:none; border-inline-start:3px solid var(--brand);">
+            <h2 id="payBannerTitle"></h2>
+            <p class="muted" id="payBannerDetail" style="margin:0 0 14px;"></p>
+            <div class="wa-actions" id="payBannerActions"></div>
+        </div>
+
         <!-- Hero -->
         <section class="hero-grid">
             <div class="hero-copy">
@@ -125,6 +131,7 @@
                     </div>
                     <div class="per" id="planPeriod">ريال سعودي / شهريًا لكل رقم</div>
                     <ul class="feature-list" id="planFeatures"></ul>
+                    <div class="pay-methods-row" id="planPayMethods" style="display:none"></div>
                 </div>
 
                 <div>
@@ -171,6 +178,12 @@
                             <button type="button" class="btn btn-sm btn-outline" id="subEditBtn" data-i18n="subEditBtn">تعديل البيانات</button>
                         </div>
                     </form>
+
+                    <div class="info-box" id="subPayRedirect" style="display:none;">
+                        <strong id="subPayRedirectTitle"></strong>
+                        <div id="subPayRedirectDetail" style="margin:6px 0 12px;"></div>
+                        <a class="btn btn-sm" id="subPayGoBtn" href="#" data-i18n="subPayGoBtn">الانتقال الآن إلى صفحة الدفع</a>
+                    </div>
 
                     <div class="success-box" id="subSuccess" style="display:none;">
                         <strong id="subSuccessTitle"></strong>
@@ -234,9 +247,20 @@
     <script>
         const I18N = window.MawaidI18n;
         let publicPlan = null;
+        let publicPayment = null;
         let basePricing = null;
         let appliedPromo = null;
         let currentPricing = null;
+
+        const METHOD_LABELS = {
+            MADA: { ar: 'مدى', en: 'mada' },
+            APPLE_PAY: { ar: 'Apple Pay', en: 'Apple Pay' },
+            VISA: { ar: 'Visa', en: 'Visa' },
+            MASTERCARD: { ar: 'Mastercard', en: 'Mastercard' },
+            SAMSUNG_PAY: { ar: 'Samsung Pay', en: 'Samsung Pay' },
+            AMEX: { ar: 'AMEX', en: 'AMEX' },
+            STC_PAY: { ar: 'STC Pay', en: 'STC Pay' },
+        };
 
         function getClientMeta() {
             let deviceId = '';
@@ -328,6 +352,31 @@
             } else {
                 bd.style.display = 'none';
             }
+
+            const pmRow = document.getElementById('planPayMethods');
+            const needsPay = Boolean(publicPayment && publicPayment.enabled && pricing.finalPrice > 0);
+            if (needsPay && Array.isArray(publicPayment.methods) && publicPayment.methods.length) {
+                pmRow.innerHTML = '';
+                const note = document.createElement('div');
+                note.className = 'pay-gateway-note';
+                note.textContent = I18N.t('subPayMethodsNote');
+                pmRow.appendChild(note);
+                for (const m of publicPayment.methods) {
+                    const chip = document.createElement('span');
+                    chip.className = 'pay-method-chip';
+                    const lbl = METHOD_LABELS[m];
+                    chip.textContent = lbl ? I18N.pick(lbl.ar, lbl.en) : m;
+                    pmRow.appendChild(chip);
+                }
+                pmRow.style.display = 'flex';
+            } else {
+                pmRow.style.display = 'none';
+            }
+
+            const confirmBtn = document.getElementById('subConfirmBtn');
+            if (confirmBtn && !confirmBtn.disabled) {
+                confirmBtn.textContent = needsPay ? I18N.t('subConfirmAndPayBtn') : I18N.t('subConfirmBtn');
+            }
         }
 
         function loadPublicInfo() {
@@ -336,6 +385,7 @@
                     document.getElementById('setupBanner').style.display = 'block';
                 }
                 publicPlan = info.plan;
+                publicPayment = info.payment || null;
                 basePricing = info.pricing;
                 if (!appliedPromo) currentPricing = info.pricing;
                 renderPlan();
@@ -500,8 +550,10 @@
             const btn = document.getElementById('subConfirmBtn');
             const errBox = document.getElementById('subConfirmError');
             const okBox = document.getElementById('subSuccess');
+            const payBox = document.getElementById('subPayRedirect');
 
             errBox.style.display = 'none';
+            payBox.style.display = 'none';
             btn.disabled = true;
             btn.textContent = I18N.t('subConfirming');
 
@@ -521,6 +573,22 @@
                 if (subResendTimer) clearInterval(subResendTimer);
                 document.getElementById('subConfirmForm').style.display = 'none';
                 document.getElementById('subscribeForm').style.display = 'block';
+                pendingSubPayload = null;
+
+                if (data.paymentRequired && data.paymentUrl) {
+                    document.getElementById('subPayRedirectTitle').textContent = I18N.t('subPayRedirectTitle');
+                    document.getElementById('subPayRedirectDetail').textContent = I18N.t('subPayRedirectDetail', {
+                        price: fmtMoney(data.pricing ? data.pricing.finalPrice : 0),
+                        currency: data.currency || I18N.t('sarCurrency'),
+                    });
+                    const goBtn = document.getElementById('subPayGoBtn');
+                    goBtn.href = data.paymentUrl;
+                    goBtn.textContent = I18N.t('subPayGoBtn');
+                    payBox.style.display = 'block';
+                    setTimeout(() => { window.location.href = data.paymentUrl; }, 1100);
+                    return;
+                }
+
                 document.getElementById('subSuccessTitle').textContent = data.alreadyRegistered
                     ? I18N.t('subOkUpdated')
                     : I18N.t('subOkNew');
@@ -533,7 +601,6 @@
                 document.getElementById('subName').value = '';
                 document.getElementById('subPhone').value = '';
                 document.getElementById('acceptTerms').checked = false;
-                pendingSubPayload = null;
                 if (appliedPromo) {
                     document.getElementById('removePromoBtn').click();
                 }
@@ -542,9 +609,99 @@
                 errBox.style.display = 'block';
             } finally {
                 btn.disabled = false;
-                btn.textContent = I18N.t('subConfirmBtn');
+                const pricing = currentPricing || basePricing;
+                const needsPay = Boolean(publicPayment && publicPayment.enabled && pricing && pricing.finalPrice > 0);
+                btn.textContent = needsPay ? I18N.t('subConfirmAndPayBtn') : I18N.t('subConfirmBtn');
             }
         });
+
+        async function handlePaymentReturn() {
+            const params = new URLSearchParams(window.location.search);
+            const paymentFlag = params.get('payment');
+            const orderId = params.get('order') || '';
+            if (!paymentFlag || !orderId) return;
+
+            const banner = document.getElementById('paymentReturnBanner');
+            const titleEl = document.getElementById('payBannerTitle');
+            const detailEl = document.getElementById('payBannerDetail');
+            const actionsEl = document.getElementById('payBannerActions');
+            banner.style.display = 'block';
+
+            const invoiceId = params.get('invoice_id') || '';
+            const paymentId = params.get('payment_id') || '';
+
+            if (paymentFlag === 'failed') {
+                banner.style.borderInlineStartColor = 'var(--danger)';
+                titleEl.textContent = I18N.t('payFailedTitle');
+                detailEl.textContent = I18N.t('payFailedDetail');
+                actionsEl.innerHTML = '';
+                const retry = document.createElement('a');
+                retry.className = 'btn btn-sm';
+                retry.href = '#subscribe';
+                retry.textContent = I18N.t('payRetryBtn');
+                actionsEl.appendChild(retry);
+                return;
+            }
+
+            async function checkOnce(attempt) {
+                banner.style.borderInlineStartColor = 'var(--brand)';
+                titleEl.textContent = I18N.t('payVerifyTitle');
+                detailEl.textContent = I18N.t('payVerifySub');
+                actionsEl.innerHTML = '';
+
+                try {
+                    const res = await fetch('/api/payments/verify', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ orderId, invoiceId, paymentId }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(apiErr(data, 'Verification failed'));
+
+                    if (data.status === 'paid' && data.order) {
+                        banner.style.borderInlineStartColor = 'var(--success)';
+                        titleEl.textContent = I18N.t('paySuccessTitle');
+                        detailEl.textContent = I18N.t('paySuccessDetail', {
+                            name: data.order.name,
+                            phone: data.order.display,
+                            price: fmtMoney(data.order.finalPrice),
+                            currency: data.order.currency || I18N.t('sarCurrency'),
+                        });
+                        try { window.history.replaceState({}, '', '/'); } catch {}
+                        return;
+                    }
+
+                    if (attempt < 3) {
+                        setTimeout(() => checkOnce(attempt + 1), 2500);
+                        return;
+                    }
+
+                    titleEl.textContent = I18N.t('payPendingTitle');
+                    detailEl.textContent = I18N.t('payPendingDetail');
+                    const againBtn = document.createElement('button');
+                    againBtn.type = 'button';
+                    againBtn.className = 'btn btn-sm';
+                    againBtn.textContent = I18N.t('payVerifyAgainBtn');
+                    againBtn.onclick = () => checkOnce(1);
+                    actionsEl.appendChild(againBtn);
+                    if (data.order && data.order.paymentUrl) {
+                        const resumeLink = document.createElement('a');
+                        resumeLink.className = 'btn btn-sm btn-outline';
+                        resumeLink.href = data.order.paymentUrl;
+                        resumeLink.textContent = I18N.t('subPayGoBtn');
+                        actionsEl.appendChild(resumeLink);
+                    }
+                } catch (err) {
+                    banner.style.borderInlineStartColor = 'var(--danger)';
+                    titleEl.textContent = I18N.t('payFailedTitle');
+                    detailEl.textContent = err.message;
+                }
+            }
+
+            checkOnce(1);
+        }
+
+        handlePaymentReturn();
 
         let pendingUnsubPhone = '';
         let resendTimer = null;

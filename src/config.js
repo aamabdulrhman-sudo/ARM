@@ -16,6 +16,15 @@ const config = {
     port: Math.max(1, parseInt(process.env.PORT || '3900', 10) || 3900),
     subscriptionPriceSar: (process.env.SUBSCRIPTION_PRICE_SAR || '29').trim(),
     publicWhatsapp: (process.env.PUBLIC_WHATSAPP || '').trim(),
+    publicBaseUrl: (process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, ''),
+    streamPayEnabled: /^(1|true|yes)$/i.test((process.env.STREAMPAY_ENABLED || '').trim()),
+    streamPayMode: (process.env.STREAMPAY_MODE || 'sandbox').trim().toLowerCase() === 'live' ? 'live' : 'sandbox',
+    streamPayBaseUrl: (process.env.STREAMPAY_BASE_URL || 'https://stream-app-service.streampay.sa/api/v2').trim().replace(/\/+$/, ''),
+    streamPayApiKey: (process.env.STREAMPAY_API_KEY || '').trim(),
+    streamPayApiSecret: (process.env.STREAMPAY_API_SECRET || '').trim(),
+    streamPayWebhookSecret: (process.env.STREAMPAY_WEBHOOK_SECRET || '').trim(),
+    streamPayBranchId: (process.env.STREAMPAY_BRANCH_ID || '').trim(),
+    streamPayCurrency: (process.env.STREAMPAY_CURRENCY || 'SAR').trim().toUpperCase() || 'SAR',
 };
 
 module.exports = { config };

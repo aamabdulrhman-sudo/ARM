@@ -5,6 +5,7 @@ const db = require('./db');
 const dates = require('./dates');
 const bot = require('./bot');
 const messenger = require('./messenger');
+const streampay = require('./streampay');
 const { config } = require('./config');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -230,11 +231,128 @@ function csvCell(v) {
     return `"${s}"`;
 }
 
+function getPublicBaseUrl(req, streamSettings = null) {
+    const configured = String((streamSettings && streamSettings.publicBaseUrl) || config.publicBaseUrl || '').trim().replace(/\/+$/, '');
+    if (configured && /^https?:\/\//i.test(configured)) return configured;
+    const proto = String((req.headers['x-forwarded-proto'] || req.protocol || 'http')).split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || `localhost:${config.port}`).split(',')[0].trim();
+    return `${proto}://${host}`;
+}
+
+function maskStreamPaySettings(s, req = null) {
+    const baseUrl = req ? getPublicBaseUrl(req, s) : (s.publicBaseUrl || config.publicBaseUrl || `http://localhost:${config.port}`);
+    return {
+        enabled: Boolean(s.enabled),
+        mode: s.mode === 'live' ? 'live' : 'sandbox',
+        baseUrl: s.baseUrl,
+        apiKey: s.apiKey || '',
+        hasApiSecret: Boolean(s.apiSecret),
+        hasWebhookSecret: Boolean(s.webhookSecret),
+        branchId: s.branchId || '',
+        publicBaseUrl: s.publicBaseUrl || '',
+        currency: s.currency || 'SAR',
+        billingType: s.billingType === 'RECURRING' ? 'RECURRING' : 'ONE_OFF',
+        vatExempt: Boolean(s.vatExempt),
+        productId: s.productId || '',
+        paymentMethods: Array.isArray(s.paymentMethods) ? s.paymentMethods : [],
+        configured: streampay.isConfigured(s),
+        webhookUrl: `${baseUrl}/api/webhooks/streampay`,
+    };
+}
+
+function formatPublicOrder(order) {
+    if (!order) return null;
+    return {
+        orderId: order.id,
+        display: order.phone,
+        name: order.name,
+        promoCode: order.promo_code || '',
+        basePrice: Number(order.base_price || 0),
+        finalPrice: Number(order.final_price || 0),
+        currency: order.currency || 'SAR',
+        status: order.status,
+        paymentUrl: order.stream_payment_url || '',
+        failureReason: order.failure_reason || '',
+        paidAt: order.paid_at ? Number(order.paid_at) : null,
+    };
+}
+
+function completePaidOrder(orderId, { streamInvoiceId = '', streamPaymentId = '', via = 'webhook' } = {}) {
+    const { changed, order } = db.markPaymentOrderPaid(orderId, { streamInvoiceId, streamPaymentId });
+    if (!order) return { ok: false, notFound: true };
+    if (!changed) return { ok: true, alreadyCompleted: true, order };
+
+    let promoRow = null;
+    if (order.promo_code) {
+        const check = validatePromo(order.promo_code);
+        if (check.ok) promoRow = check.promo;
+    }
+
+    const { existed } = db.upsertContact(order.jid, order.name, true, {
+        promoCode: order.promo_code || '',
+        finalPrice: Number(order.final_price || 0),
+    });
+    if (promoRow) {
+        db.incrementPromoUsage(promoRow.id);
+    }
+
+    let clientInfo = {};
+    try { clientInfo = JSON.parse(order.client_meta || '{}'); } catch {}
+
+    db.addActivityLog({
+        action: 'add',
+        actor: 'customer',
+        source: existed ? 'streampay_resubscribe' : 'streampay_subscribe',
+        jid: order.jid,
+        phone: order.phone,
+        name: order.name,
+        ip: clientInfo.ip || '',
+        userAgent: clientInfo.userAgent || '',
+        deviceFingerprint: clientInfo.deviceFingerprint || '',
+        meta: {
+            finalPrice: Number(order.final_price || 0),
+            currency: order.currency || 'SAR',
+            promoCode: order.promo_code || '',
+            acceptedTerms: true,
+            otpVerified: true,
+            paymentGateway: 'streampay',
+            paymentOrderId: order.id,
+            streamPaymentLinkId: order.stream_payment_link_id || '',
+            streamInvoiceId: order.stream_invoice_id || '',
+            streamPaymentId: order.stream_payment_id || '',
+            confirmedVia: via,
+            termsVersion: '2026-v1',
+            deviceSummary: clientInfo.deviceSummary || '',
+            deviceId: clientInfo.deviceId || '',
+            timezone: clientInfo.timezone || '',
+            screen: clientInfo.screen || '',
+            platform: clientInfo.platform || '',
+            language: clientInfo.language || '',
+            forwardedFor: clientInfo.forwardedFor || '',
+            referer: clientInfo.referer || '',
+        },
+    });
+
+    const welcomeMessage = [
+        `✅ أهلًا ${order.name}! تم استلام دفعتك (${order.final_price} ${order.currency || 'SAR'}) وتأكيد اشتراكك في منصة مواعيد بنجاح.`,
+        '',
+        'يمكنك الآن إرسال مواعيدك هنا مباشرة (نصًا أو صورة أو PDF) وسأقوم بتسجيلها وتذكيرك بها تلقائيًا.',
+        'أرسل "مساعدة" في أي وقت لمعرفة الأوامر السريعة.',
+    ].join('\n');
+    messenger.send(order.jid, welcomeMessage).catch(() => {});
+
+    return { ok: true, alreadyCompleted: false, alreadyRegistered: existed, order };
+}
+
 function createServer() {
     const app = express();
     app.set('trust proxy', true);
     app.use(express.urlencoded({ extended: false }));
-    app.use(express.json());
+    app.use(express.json({
+        verify: (req, res, buf) => {
+            req.rawBody = buf;
+        },
+    }));
     app.use(express.static(PUBLIC_DIR));
 
     app.get('/api/public-info', (req, res) => {
@@ -243,10 +361,19 @@ function createServer() {
         const savedPhone = db.getSetting('connected_whatsapp_phone') || '';
         const plan = db.getPlan();
         const pricing = computePricing(plan, null);
+        const streamSettings = db.getStreamPaySettings();
         res.json({
             subscriptionPriceSar: String(pricing.finalPrice),
             plan,
             pricing,
+            payment: {
+                provider: 'streampay',
+                enabled: streampay.isConfigured(streamSettings),
+                mode: streamSettings.mode,
+                currency: streamSettings.currency || 'SAR',
+                billingType: streamSettings.billingType,
+                methods: streamSettings.paymentMethods || [],
+            },
             publicWhatsapp: config.publicWhatsapp || connectedPhone || savedPhone,
             whatsappConnected: wa.connected,
             hasOwner: !!db.getOwner(),
@@ -391,7 +518,7 @@ function createServer() {
         });
     });
 
-    app.post('/api/subscribe/confirm', (req, res) => {
+    app.post('/api/subscribe/confirm', async (req, res) => {
         const rawPhone = String((req.body && req.body.phone) || '').trim();
         const rawCode = String((req.body && req.body.code) || '').trim();
         const phone = normalizePhone(rawPhone);
@@ -453,9 +580,70 @@ function createServer() {
             promoRow = check.promo;
         }
 
-        subscribeOtps.delete(jid);
         const plan = db.getPlan();
         const pricing = computePricing(plan, promoRow);
+        const clientInfo = extractClientInfo(req);
+        const streamSettings = db.getStreamPaySettings();
+        const requiresPayment = streampay.isConfigured(streamSettings) && pricing.finalPrice > 0;
+
+        if (requiresPayment) {
+            const orderId = crypto.randomUUID();
+            const baseUrl = getPublicBaseUrl(req, streamSettings);
+            const successUrl = `${baseUrl}/?payment=success&order=${encodeURIComponent(orderId)}`;
+            const failureUrl = `${baseUrl}/?payment=failed&order=${encodeURIComponent(orderId)}`;
+
+            let checkout;
+            try {
+                checkout = await streampay.createCheckoutLink(streamSettings, {
+                    orderId,
+                    name: record.name,
+                    phone,
+                    planTitle: plan.nameAr || 'اشتراك مواعيد',
+                    amount: pricing.finalPrice,
+                    currency: streamSettings.currency || 'SAR',
+                    promoCode: promoRow ? promoRow.code : '',
+                    successUrl,
+                    failureUrl,
+                });
+            } catch (err) {
+                const detail = err && err.message ? err.message : 'تعذر إنشاء رابط الدفع عبر StreamPay';
+                return res.status(502).json({
+                    error: `تعذر تجهيز بوابة الدفع StreamPay: ${detail}`,
+                    errorEn: `Failed to initialize StreamPay checkout: ${detail}`,
+                });
+            }
+
+            subscribeOtps.delete(jid);
+            db.createPaymentOrder({
+                id: orderId,
+                jid,
+                phone,
+                name: record.name,
+                promoCode: promoRow ? promoRow.code : '',
+                basePrice: pricing.basePrice,
+                finalPrice: pricing.finalPrice,
+                currency: streamSettings.currency || 'SAR',
+                streamConsumerId: checkout.consumerId,
+                streamProductId: checkout.productId,
+                streamPaymentLinkId: checkout.paymentLinkId,
+                streamPaymentUrl: checkout.paymentUrl,
+                clientMeta: clientInfo,
+            });
+
+            return res.json({
+                ok: true,
+                paymentRequired: true,
+                orderId,
+                paymentUrl: checkout.paymentUrl,
+                currency: streamSettings.currency || 'SAR',
+                display: phone,
+                name: record.name,
+                promoCode: promoRow ? promoRow.code : '',
+                pricing,
+            });
+        }
+
+        subscribeOtps.delete(jid);
         const { existed } = db.upsertContact(jid, record.name, true, {
             promoCode: promoRow ? promoRow.code : '',
             finalPrice: pricing.finalPrice,
@@ -464,7 +652,6 @@ function createServer() {
             db.incrementPromoUsage(promoRow.id);
         }
 
-        const clientInfo = extractClientInfo(req);
         db.addActivityLog({
             action: 'add',
             actor: 'customer',
@@ -502,6 +689,7 @@ function createServer() {
 
         res.json({
             ok: true,
+            paymentRequired: false,
             alreadyRegistered: existed,
             jid,
             display: phone,
@@ -509,6 +697,104 @@ function createServer() {
             promoCode: promoRow ? promoRow.code : '',
             pricing,
         });
+    });
+
+    app.post('/api/payments/verify', async (req, res) => {
+        const orderId = String((req.body && req.body.orderId) || '').trim();
+        const invoiceId = String((req.body && req.body.invoiceId) || '').trim();
+        const paymentId = String((req.body && req.body.paymentId) || '').trim();
+        if (!orderId) {
+            return res.status(400).json({ error: 'معرّف الطلب مطلوب', errorEn: 'Order ID is required' });
+        }
+        const order = db.getPaymentOrder(orderId);
+        if (!order) {
+            return res.status(404).json({ error: 'لم يتم العثور على طلب الدفع', errorEn: 'Payment order not found' });
+        }
+        if (order.status === 'paid') {
+            return res.json({ ok: true, status: 'paid', order: formatPublicOrder(order) });
+        }
+
+        const streamSettings = db.getStreamPaySettings();
+        if (!streampay.isConfigured(streamSettings)) {
+            return res.json({ ok: true, status: order.status, order: formatPublicOrder(order) });
+        }
+
+        try {
+            const check = await streampay.verifyPayment(streamSettings, { order, invoiceId, paymentId });
+            if (check.paid) {
+                const done = completePaidOrder(order.id, {
+                    streamInvoiceId: check.streamInvoiceId,
+                    streamPaymentId: check.streamPaymentId,
+                    via: 'redirect_verify',
+                });
+                return res.json({
+                    ok: true,
+                    status: 'paid',
+                    alreadyRegistered: Boolean(done.alreadyRegistered),
+                    order: formatPublicOrder(done.order),
+                });
+            }
+            return res.json({
+                ok: true,
+                status: order.status,
+                gatewayStatus: check.status,
+                order: formatPublicOrder(order),
+            });
+        } catch (err) {
+            return res.status(502).json({
+                error: `تعذر التحقق من حالة الدفع حاليًا: ${err && err.message ? err.message : ''}`,
+                errorEn: `Failed to verify payment status: ${err && err.message ? err.message : ''}`,
+            });
+        }
+    });
+
+    app.post('/api/webhooks/streampay', (req, res) => {
+        const streamSettings = db.getStreamPaySettings();
+        const sigHeader = req.headers['x-webhook-signature'] || req.headers['X-Webhook-Signature'] || '';
+        if (streamSettings.webhookSecret) {
+            const okSig = streampay.verifyWebhookSignature(streamSettings.webhookSecret, req.rawBody || '', sigHeader);
+            if (!okSig) {
+                console.warn('⚠️ توقيع StreamPay Webhook غير صالح');
+                return res.status(401).json({ error: 'Invalid webhook signature' });
+            }
+        }
+
+        const details = streampay.extractWebhookDetails(req.body);
+        const order = (details.orderId && db.getPaymentOrder(details.orderId))
+            || (details.paymentLinkId && db.getPaymentOrderByLinkId(details.paymentLinkId))
+            || (details.invoiceId && db.getPaymentOrderByInvoiceId(details.invoiceId))
+            || null;
+
+        if (!order) {
+            return res.json({ received: true, matched: false });
+        }
+
+        const successEvents = new Set([
+            'PAYMENT_SUCCEEDED',
+            'PAYMENT_SETTLED',
+            'INVOICE_PAID',
+            'INVOICE_COMPLETED',
+            'PAYMENT_LINK_COMPLETED',
+            'SUBSCRIPTION_ACTIVATED',
+        ]);
+        const failEvents = new Set([
+            'PAYMENT_FAILED',
+            'PAYMENT_LINK_PAY_ATTEMPT_FAILED',
+            'INVOICE_CANCELED',
+            'INVOICE_EXPIRED',
+        ]);
+
+        if (successEvents.has(details.eventType) || ['SUCCEEDED', 'SETTLED', 'PAID', 'COMPLETED'].includes(details.status)) {
+            completePaidOrder(order.id, {
+                streamInvoiceId: details.invoiceId,
+                streamPaymentId: details.paymentId,
+                via: `webhook:${details.eventType || details.status}`,
+            });
+        } else if (failEvents.has(details.eventType) || details.status === 'FAILED') {
+            db.markPaymentOrderFailed(order.id, details.failureReason || details.eventType || 'FAILED');
+        }
+
+        return res.json({ received: true, matched: true, orderId: order.id });
     });
 
     app.post('/api/unsubscribe/request', async (req, res) => {
@@ -823,6 +1109,119 @@ function createServer() {
     app.get('/api/admin/plan', requireAuth, (req, res) => {
         const plan = db.getPlan();
         res.json({ plan, pricing: computePricing(plan, null) });
+    });
+
+    app.get('/api/admin/streampay', requireAuth, (req, res) => {
+        const settings = db.getStreamPaySettings();
+        res.json({ settings: maskStreamPaySettings(settings, req) });
+    });
+
+    app.put('/api/admin/streampay', requireAuth, (req, res) => {
+        const body = req.body || {};
+        const current = db.getStreamPaySettings();
+        const enabled = Boolean(body.enabled);
+        const mode = body.mode === 'live' ? 'live' : 'sandbox';
+        const baseUrl = String(body.baseUrl || current.baseUrl || streampay.DEFAULT_BASE_URL).trim().replace(/\/+$/, '');
+        if (!/^https?:\/\/.+/i.test(baseUrl)) {
+            return res.status(400).json({ error: 'رابط StreamPay API غير صحيح', errorEn: 'Invalid StreamPay API base URL' });
+        }
+        const publicBaseUrl = String(body.publicBaseUrl || '').trim().replace(/\/+$/, '');
+        if (publicBaseUrl && !/^https?:\/\/.+/i.test(publicBaseUrl)) {
+            return res.status(400).json({ error: 'رابط الموقع العام يجب أن يبدأ بـ http:// أو https://', errorEn: 'Public Site URL must start with http:// or https://' });
+        }
+        const apiKey = body.apiKey !== undefined ? String(body.apiKey || '').trim() : current.apiKey;
+        const apiSecret = body.clearApiSecret
+            ? ''
+            : (String(body.apiSecret || '').trim() || current.apiSecret);
+        const webhookSecret = body.clearWebhookSecret
+            ? ''
+            : (String(body.webhookSecret || '').trim() || current.webhookSecret);
+        const branchId = body.branchId !== undefined ? String(body.branchId || '').trim().slice(0, 80) : current.branchId;
+        const allowedCurrencies = ['SAR', 'AED', 'KWD', 'BHD', 'OMR', 'QAR', 'USD', 'EUR', 'GBP'];
+        const currency = allowedCurrencies.includes(String(body.currency || '').toUpperCase())
+            ? String(body.currency).toUpperCase()
+            : current.currency;
+        const billingType = body.billingType === 'RECURRING' ? 'RECURRING' : 'ONE_OFF';
+        const vatExempt = Boolean(body.vatExempt);
+        const productId = body.productId !== undefined ? String(body.productId || '').trim().slice(0, 120) : current.productId;
+        const allowedMethods = ['MADA', 'APPLE_PAY', 'VISA', 'MASTERCARD', 'SAMSUNG_PAY', 'AMEX', 'STC_PAY'];
+        const paymentMethods = Array.isArray(body.paymentMethods)
+            ? body.paymentMethods.map((m) => String(m || '').toUpperCase()).filter((m) => allowedMethods.includes(m))
+            : current.paymentMethods;
+
+        if (enabled && !apiKey) {
+            return res.status(400).json({
+                error: 'يرجى إدخال مفتاح API (API Key) قبل تفعيل بوابة StreamPay',
+                errorEn: 'Please enter the API Key before enabling StreamPay',
+            });
+        }
+
+        const saved = db.saveStreamPaySettings({
+            enabled,
+            mode,
+            baseUrl,
+            apiKey,
+            apiSecret,
+            webhookSecret,
+            branchId,
+            publicBaseUrl,
+            currency,
+            billingType,
+            vatExempt,
+            productId,
+            paymentMethods: paymentMethods.length ? paymentMethods : ['MADA', 'APPLE_PAY', 'VISA', 'MASTERCARD'],
+        });
+        streampay.clearProductCache();
+        res.json({ ok: true, settings: maskStreamPaySettings(saved, req) });
+    });
+
+    app.post('/api/admin/streampay/test', requireAuth, async (req, res) => {
+        const saved = db.getStreamPaySettings();
+        const body = req.body || {};
+        const candidate = {
+            ...saved,
+            baseUrl: String(body.baseUrl || saved.baseUrl || streampay.DEFAULT_BASE_URL).trim().replace(/\/+$/, ''),
+            apiKey: String(body.apiKey || saved.apiKey || '').trim(),
+            apiSecret: String(body.apiSecret || saved.apiSecret || '').trim(),
+            branchId: body.branchId !== undefined ? String(body.branchId || '').trim() : saved.branchId,
+            mode: body.mode === 'live' ? 'live' : saved.mode,
+        };
+        if (!streampay.buildAuthToken(candidate)) {
+            return res.status(400).json({
+                error: 'أدخل مفتاح API والمفتاح السري أولًا لاختبار الاتصال',
+                errorEn: 'Enter API Key and API Secret first to test the connection',
+            });
+        }
+        try {
+            const result = await streampay.testConnection(candidate);
+            res.json({ ok: true, ...result });
+        } catch (err) {
+            res.status(502).json({
+                error: `فشل الاتصال بـ StreamPay: ${err && err.message ? err.message : 'خطأ غير معروف'}`,
+                errorEn: `StreamPay connection failed: ${err && err.message ? err.message : 'Unknown error'}`,
+            });
+        }
+    });
+
+    app.get('/api/admin/payments', requireAuth, (req, res) => {
+        const rows = db.listPaymentOrders(100).map((r) => ({
+            id: r.id,
+            phone: r.phone,
+            name: r.name,
+            promoCode: r.promo_code || '',
+            basePrice: Number(r.base_price || 0),
+            finalPrice: Number(r.final_price || 0),
+            currency: r.currency || 'SAR',
+            status: r.status,
+            paymentLinkId: r.stream_payment_link_id || '',
+            paymentUrl: r.stream_payment_url || '',
+            invoiceId: r.stream_invoice_id || '',
+            paymentId: r.stream_payment_id || '',
+            failureReason: r.failure_reason || '',
+            createdAt: Number(r.created_at || 0),
+            paidAt: r.paid_at ? Number(r.paid_at) : null,
+        }));
+        res.json({ rows });
     });
 
     app.put('/api/admin/plan', requireAuth, (req, res) => {

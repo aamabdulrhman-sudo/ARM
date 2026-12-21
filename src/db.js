@@ -60,6 +60,31 @@ function init() {
         );
         CREATE INDEX IF NOT EXISTS idx_logs_created ON activity_logs(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_logs_action ON activity_logs(action, created_at DESC);
+        CREATE TABLE IF NOT EXISTS payment_orders (
+            id TEXT PRIMARY KEY,
+            jid TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            name TEXT NOT NULL,
+            promo_code TEXT NOT NULL DEFAULT '',
+            base_price REAL NOT NULL DEFAULT 0,
+            final_price REAL NOT NULL DEFAULT 0,
+            currency TEXT NOT NULL DEFAULT 'SAR',
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'paid', 'failed', 'expired')),
+            stream_consumer_id TEXT NOT NULL DEFAULT '',
+            stream_product_id TEXT NOT NULL DEFAULT '',
+            stream_payment_link_id TEXT NOT NULL DEFAULT '',
+            stream_payment_url TEXT NOT NULL DEFAULT '',
+            stream_invoice_id TEXT NOT NULL DEFAULT '',
+            stream_payment_id TEXT NOT NULL DEFAULT '',
+            client_meta TEXT NOT NULL DEFAULT '{}',
+            failure_reason TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            paid_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_pay_orders_created ON payment_orders(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_pay_orders_link ON payment_orders(stream_payment_link_id);
+        CREATE INDEX IF NOT EXISTS idx_pay_orders_status ON payment_orders(status, created_at DESC);
     `);
 
     const contactCols = new Set(db.prepare('PRAGMA table_info(contacts)').all().map((c) => c.name));
@@ -322,6 +347,135 @@ function savePlan(plan) {
     return getPlan();
 }
 
+const DEFAULT_PAYMENT_METHODS = ['MADA', 'APPLE_PAY', 'VISA', 'MASTERCARD', 'SAMSUNG_PAY'];
+
+function defaultStreamPaySettings() {
+    return {
+        enabled: Boolean(config.streamPayEnabled),
+        mode: config.streamPayMode === 'live' ? 'live' : 'sandbox',
+        baseUrl: config.streamPayBaseUrl || 'https://stream-app-service.streampay.sa/api/v2',
+        apiKey: config.streamPayApiKey || '',
+        apiSecret: config.streamPayApiSecret || '',
+        webhookSecret: config.streamPayWebhookSecret || '',
+        branchId: config.streamPayBranchId || '',
+        publicBaseUrl: config.publicBaseUrl || '',
+        currency: config.streamPayCurrency || 'SAR',
+        billingType: 'ONE_OFF',
+        vatExempt: false,
+        productId: '',
+        paymentMethods: [...DEFAULT_PAYMENT_METHODS],
+    };
+}
+
+function getStreamPaySettings() {
+    const def = defaultStreamPaySettings();
+    const raw = getSetting('streampay_settings');
+    if (!raw) return def;
+    try {
+        const p = JSON.parse(raw);
+        const allowedMethods = ['MADA', 'APPLE_PAY', 'VISA', 'MASTERCARD', 'SAMSUNG_PAY', 'AMEX', 'STC_PAY'];
+        const methods = Array.isArray(p.paymentMethods)
+            ? p.paymentMethods.map((m) => String(m || '').toUpperCase()).filter((m) => allowedMethods.includes(m))
+            : def.paymentMethods;
+        return {
+            enabled: Boolean(p.enabled),
+            mode: p.mode === 'live' ? 'live' : 'sandbox',
+            baseUrl: String(p.baseUrl || def.baseUrl).trim().replace(/\/+$/, '') || def.baseUrl,
+            apiKey: String(p.apiKey || '').trim() || def.apiKey,
+            apiSecret: String(p.apiSecret || '').trim() || def.apiSecret,
+            webhookSecret: String(p.webhookSecret || '').trim() || def.webhookSecret,
+            branchId: String(p.branchId || '').trim(),
+            publicBaseUrl: String(p.publicBaseUrl || def.publicBaseUrl).trim().replace(/\/+$/, ''),
+            currency: String(p.currency || def.currency).trim().toUpperCase() || 'SAR',
+            billingType: p.billingType === 'RECURRING' ? 'RECURRING' : 'ONE_OFF',
+            vatExempt: Boolean(p.vatExempt),
+            productId: String(p.productId || '').trim(),
+            paymentMethods: methods.length ? methods : def.paymentMethods,
+        };
+    } catch {
+        return def;
+    }
+}
+
+function saveStreamPaySettings(settings) {
+    setSetting('streampay_settings', JSON.stringify(settings));
+    return getStreamPaySettings();
+}
+
+function createPaymentOrder(order) {
+    const now = Date.now();
+    db.prepare(`
+        INSERT INTO payment_orders (
+            id, jid, phone, name, promo_code, base_price, final_price, currency,
+            status, stream_consumer_id, stream_product_id, stream_payment_link_id,
+            stream_payment_url, stream_invoice_id, stream_payment_id, client_meta,
+            failure_reason, created_at, updated_at, paid_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, '', '', ?, '', ?, ?, NULL)
+    `).run(
+        String(order.id),
+        String(order.jid),
+        String(order.phone),
+        String(order.name || '').trim().slice(0, 120),
+        String(order.promoCode || '').trim().toUpperCase().slice(0, 40),
+        Number(order.basePrice || 0),
+        Number(order.finalPrice || 0),
+        String(order.currency || 'SAR').toUpperCase(),
+        String(order.streamConsumerId || ''),
+        String(order.streamProductId || ''),
+        String(order.streamPaymentLinkId || ''),
+        String(order.streamPaymentUrl || ''),
+        JSON.stringify(order.clientMeta || {}),
+        now,
+        now,
+    );
+    return getPaymentOrder(order.id);
+}
+
+function getPaymentOrder(id) {
+    return db.prepare('SELECT * FROM payment_orders WHERE id = ?').get(String(id || '')) || null;
+}
+
+function getPaymentOrderByLinkId(linkId) {
+    if (!linkId) return null;
+    return db.prepare('SELECT * FROM payment_orders WHERE stream_payment_link_id = ? ORDER BY created_at DESC LIMIT 1').get(String(linkId)) || null;
+}
+
+function getPaymentOrderByInvoiceId(invoiceId) {
+    if (!invoiceId) return null;
+    return db.prepare('SELECT * FROM payment_orders WHERE stream_invoice_id = ? ORDER BY created_at DESC LIMIT 1').get(String(invoiceId)) || null;
+}
+
+function markPaymentOrderPaid(id, { streamInvoiceId = '', streamPaymentId = '' } = {}) {
+    const now = Date.now();
+    const res = db.prepare(`
+        UPDATE payment_orders
+        SET status = 'paid',
+            stream_invoice_id = CASE WHEN ? != '' THEN ? ELSE stream_invoice_id END,
+            stream_payment_id = CASE WHEN ? != '' THEN ? ELSE stream_payment_id END,
+            updated_at = ?,
+            paid_at = COALESCE(paid_at, ?)
+        WHERE id = ? AND status != 'paid'
+    `).run(streamInvoiceId, streamInvoiceId, streamPaymentId, streamPaymentId, now, now, String(id));
+    return { changed: Number(res.changes || 0) > 0, order: getPaymentOrder(id) };
+}
+
+function markPaymentOrderFailed(id, reason = '') {
+    const now = Date.now();
+    db.prepare(`
+        UPDATE payment_orders
+        SET status = CASE WHEN status = 'paid' THEN 'paid' ELSE 'failed' END,
+            failure_reason = ?,
+            updated_at = ?
+        WHERE id = ?
+    `).run(String(reason || '').slice(0, 300), now, String(id));
+    return getPaymentOrder(id);
+}
+
+function listPaymentOrders(limit = 50) {
+    const safeLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
+    return db.prepare('SELECT * FROM payment_orders ORDER BY created_at DESC LIMIT ?').all(safeLimit);
+}
+
 function listPromoCodes() {
     return db.prepare('SELECT * FROM promo_codes ORDER BY created_at DESC').all();
 }
@@ -418,6 +572,10 @@ module.exports = {
     init, addAppointment, listActive, getById, cancel, cancelAllForChat, dueReminders, updateReminder, markPast,
     getOwner, setOwner, upsertContact, getContact, getContactByJidOrPhone, isSubscribed, getContacts, deleteContact, clearContacts, getAppointmentSummary, listByChat,
     getSetting, setSetting, deleteSetting,
-    getPlan, savePlan, listPromoCodes, getPromoByCode, createPromoCode, togglePromoCode, deletePromoCode, incrementPromoUsage,
+    getPlan, savePlan,
+    getStreamPaySettings, saveStreamPaySettings,
+    createPaymentOrder, getPaymentOrder, getPaymentOrderByLinkId, getPaymentOrderByInvoiceId,
+    markPaymentOrderPaid, markPaymentOrderFailed, listPaymentOrders,
+    listPromoCodes, getPromoByCode, createPromoCode, togglePromoCode, deletePromoCode, incrementPromoUsage,
     addActivityLog, listActivityLogs, getActivityLogStats,
 };
