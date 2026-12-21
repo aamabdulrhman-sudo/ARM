@@ -14,6 +14,7 @@ const config = {
     metaCloudToken: (process.env.META_CLOUD_TOKEN || '').trim(),
     metaPhoneNumberId: (process.env.META_PHONE_NUMBER_ID || '').trim(),
     port: Math.max(1, parseInt(process.env.PORT || '3900', 10) || 3900),
+    siteName: (process.env.SITE_NAME || 'مواعيد').trim() || 'مواعيد',
     subscriptionPriceSar: (process.env.SUBSCRIPTION_PRICE_SAR || '29').trim(),
     publicWhatsapp: (process.env.PUBLIC_WHATSAPP || '').trim(),
     publicBaseUrl: (process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, ''),

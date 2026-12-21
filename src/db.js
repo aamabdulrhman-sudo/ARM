@@ -402,6 +402,35 @@ function saveStreamPaySettings(settings) {
     return getStreamPaySettings();
 }
 
+function defaultSenderSettings() {
+    return {
+        senderName: config.siteName || 'مواعيد',
+        syncWhatsappProfileName: true,
+        prefixMessages: true,
+    };
+}
+
+function getSenderSettings() {
+    const def = defaultSenderSettings();
+    const raw = getSetting('sender_settings');
+    if (!raw) return def;
+    try {
+        const p = JSON.parse(raw);
+        return {
+            senderName: String(p.senderName || def.senderName).trim().slice(0, 40) || def.senderName,
+            syncWhatsappProfileName: p.syncWhatsappProfileName !== undefined ? Boolean(p.syncWhatsappProfileName) : def.syncWhatsappProfileName,
+            prefixMessages: p.prefixMessages !== undefined ? Boolean(p.prefixMessages) : def.prefixMessages,
+        };
+    } catch {
+        return def;
+    }
+}
+
+function saveSenderSettings(settings) {
+    setSetting('sender_settings', JSON.stringify(settings));
+    return getSenderSettings();
+}
+
 function createPaymentOrder(order) {
     const now = Date.now();
     db.prepare(`
@@ -573,6 +602,7 @@ module.exports = {
     getOwner, setOwner, upsertContact, getContact, getContactByJidOrPhone, isSubscribed, getContacts, deleteContact, clearContacts, getAppointmentSummary, listByChat,
     getSetting, setSetting, deleteSetting,
     getPlan, savePlan,
+    getSenderSettings, saveSenderSettings,
     getStreamPaySettings, saveStreamPaySettings,
     createPaymentOrder, getPaymentOrder, getPaymentOrderByLinkId, getPaymentOrderByInvoiceId,
     markPaymentOrderPaid, markPaymentOrderFailed, listPaymentOrders,

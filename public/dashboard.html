@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>لوحة المشرف — مواعيد</title>
-    <link rel="stylesheet" href="/style.css?v=20261221">
-    <script src="/i18n.js?v=20261221"></script>
+    <link rel="stylesheet" href="/style.css?v=20261221b">
+    <script src="/i18n.js?v=20261221b"></script>
 </head>
 <body>
     <header class="topbar">
@@ -123,6 +123,38 @@
                         <li data-i18n-html="waPairStep3"></li>
                     </ol>
                 </div>
+            </div>
+
+            <!-- إعداد اسم المرسل (اسم الموقع) -->
+            <div class="sp-section" style="margin-top:18px; margin-bottom:0;">
+                <div class="sp-section-head">
+                    <div>
+                        <div class="sp-section-title" data-i18n="senderTitle">اسم المرسل الظاهر في واتساب</div>
+                        <div class="sp-section-sub" data-i18n="senderSub">يظهر اسم الموقع بدل اسم ملفك الشخصي في واتساب، كما يُضاف كعنوان في أعلى كل رسالة صادرة.</div>
+                    </div>
+                </div>
+                <form id="senderForm">
+                    <div class="sp-grid-2" style="align-items:end;">
+                        <div>
+                            <label for="senderNameInput" data-i18n="senderNameLabel">اسم المرسل (اسم الموقع)</label>
+                            <input type="text" id="senderNameInput" maxlength="40" placeholder="مواعيد" required>
+                        </div>
+                        <div>
+                            <button type="submit" class="btn btn-sm" id="senderSaveBtn" data-i18n="senderSaveBtn">حفظ اسم المرسل</button>
+                        </div>
+                    </div>
+                    <label class="checkbox-row" style="margin-top:10px;">
+                        <input type="checkbox" id="senderSyncProfile" checked>
+                        <span data-i18n="senderSyncProfileLabel">تحديث اسم الملف الشخصي في واتساب تلقائيًا باسم الموقع (للأرقام غير المحفوظة لدى العميل)</span>
+                    </label>
+                    <label class="checkbox-row" style="margin-top:8px;">
+                        <input type="checkbox" id="senderPrefixMsgs" checked>
+                        <span data-i18n="senderPrefixMsgsLabel">إظهار اسم الموقع كعنوان بارز في أعلى كل رسالة واتساب</span>
+                    </label>
+                    <div class="secret-hint" style="margin-top:8px;" data-i18n="senderNote">ملاحظة: إذا كان العميل قد حفظ رقمك مسبقًا في جهات اتصاله فسيعرض واتساب الاسم المحفوظ لديه، بينما يظهر اسم الموقع تلقائيًا للأرقام الجديدة وفي أعلى كل رسالة.</div>
+                    <div class="error-box" id="senderError" style="display:none; margin-top:10px;"></div>
+                    <div class="success-box" id="senderSuccess" style="display:none; margin-top:10px;"></div>
+                </form>
             </div>
         </div>
 
@@ -1082,6 +1114,55 @@
         let lastStreamPay = null;
         let lastPayOrders = [];
 
+        function renderSender(s) {
+            if (!s) return;
+            document.getElementById('senderNameInput').value = s.senderName || 'مواعيد';
+            document.getElementById('senderSyncProfile').checked = Boolean(s.syncWhatsappProfileName);
+            document.getElementById('senderPrefixMsgs').checked = Boolean(s.prefixMessages);
+        }
+
+        function loadSender() {
+            fetch('/api/admin/sender')
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d) => { if (d && d.settings) renderSender(d.settings); })
+                .catch(() => {});
+        }
+
+        document.getElementById('senderForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById('senderSaveBtn');
+            const errBox = document.getElementById('senderError');
+            const okBox = document.getElementById('senderSuccess');
+            errBox.style.display = 'none';
+            okBox.style.display = 'none';
+            btn.disabled = true;
+            btn.textContent = I18N.t('senderSaving');
+            try {
+                const res = await fetch('/api/admin/sender', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        senderName: document.getElementById('senderNameInput').value.trim(),
+                        syncWhatsappProfileName: document.getElementById('senderSyncProfile').checked,
+                        prefixMessages: document.getElementById('senderPrefixMsgs').checked,
+                    }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(apiErr(data, 'Failed to save sender name'));
+                renderSender(data.settings);
+                okBox.textContent = data.whatsappProfileUpdated === false
+                    ? I18N.t('senderSavedBusinessNote')
+                    : I18N.t('senderSavedOk');
+                okBox.style.display = 'block';
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = I18N.t('senderSaveBtn');
+            }
+        });
+
         function renderStreamPay(s) {
             if (!s) return;
             lastStreamPay = s;
@@ -1287,6 +1368,7 @@
 
         loadPlan();
         loadPromos();
+        loadSender();
         loadStreamPay();
         loadPayOrders();
         loadContacts();

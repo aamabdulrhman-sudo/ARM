@@ -1118,6 +1118,34 @@ function createServer() {
         res.json({ plan, pricing: computePricing(plan, null) });
     });
 
+    app.get('/api/admin/sender', requireAuth, (req, res) => {
+        res.json({ settings: db.getSenderSettings() });
+    });
+
+    app.put('/api/admin/sender', requireAuth, async (req, res) => {
+        const body = req.body || {};
+        const senderName = String(body.senderName || '').trim().slice(0, 40);
+        if (senderName.length < 2) {
+            return res.status(400).json({
+                error: 'اسم المرسل يجب أن يكون حرفين على الأقل',
+                errorEn: 'Sender name must be at least 2 characters',
+            });
+        }
+        const syncWhatsappProfileName = Boolean(body.syncWhatsappProfileName);
+        const prefixMessages = Boolean(body.prefixMessages);
+        const saved = db.saveSenderSettings({
+            senderName,
+            syncWhatsappProfileName,
+            prefixMessages,
+        });
+        const applied = await bot.applySenderName(saved.senderName, saved.syncWhatsappProfileName);
+        res.json({
+            ok: true,
+            settings: saved,
+            whatsappProfileUpdated: applied.whatsappProfileUpdated,
+        });
+    });
+
     app.get('/api/admin/streampay', requireAuth, (req, res) => {
         const settings = db.getStreamPaySettings();
         res.json({ settings: maskStreamPaySettings(settings, req) });

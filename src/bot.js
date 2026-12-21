@@ -531,9 +531,12 @@ function installLoginCompat(targetClient) {
 function createClient() {
     clearStaleLocks();
     const seq = ++clientSeq;
+    let senderName = config.siteName || 'مواعيد';
+    try { senderName = db.getSenderSettings().senderName || senderName; } catch {}
     const currentClient = new Client({
         authStrategy: new LocalAuth({ dataPath: config.authDir }),
         authTimeoutMs: 120000,
+        deviceName: senderName,
         puppeteer: puppeteerOptions(),
     });
     installLoginCompat(currentClient);
@@ -602,13 +605,18 @@ function createClient() {
         emitStatus();
     });
 
-    currentClient.on('ready', () => {
+    currentClient.on('ready', async () => {
         if (seq !== clientSeq) return;
         touchActivity();
         const info = currentClient.info || null;
+        let sender = { senderName: config.siteName || 'مواعيد', syncWhatsappProfileName: true };
+        try { sender = db.getSenderSettings(); } catch {}
+        const displayName = sender.senderName || config.siteName || 'مواعيد';
         whatsappState.account = {
             phone: info && info.wid && info.wid.user ? String(info.wid.user) : '',
-            name: info && info.pushname ? String(info.pushname) : '',
+            name: displayName,
+            profileName: info && info.pushname ? String(info.pushname) : '',
+            displayNameSynced: null,
             platform: info && info.platform ? String(info.platform) : '',
             connectedAt: Date.now(),
         };
@@ -627,8 +635,25 @@ function createClient() {
         whatsappState.loadingMessage = null;
         whatsappState.canRequestPairingCode = false;
         whatsappState.lastError = null;
-        console.log(`✅ البوت جاهز (${whatsappState.account.phone || 'واتساب متصل'}) — أرسل "مساعدة" من أي محادثة`);
+        console.log(`✅ البوت جاهز (${displayName} — ${whatsappState.account.phone || 'واتساب متصل'})`);
         emitStatus();
+
+        if (sender.syncWhatsappProfileName && typeof currentClient.setDisplayName === 'function') {
+            try {
+                const ok = await currentClient.setDisplayName(displayName);
+                if (seq === clientSeq && whatsappState.account) {
+                    whatsappState.account.displayNameSynced = Boolean(ok);
+                    emitStatus();
+                }
+                if (ok) {
+                    console.log(`🏷️ تم ضبط اسم المرسل في واتساب إلى: ${displayName}`);
+                } else {
+                    console.log('ℹ️ تعذر تعديل اسم الملف الشخصي تلقائيًا (قد يكون حساب واتساب أعمال — عدّله من تطبيق واتساب أعمال)');
+                }
+            } catch (err) {
+                console.error('تعذر تحديث اسم العرض في واتساب:', err && err.message ? err.message : err);
+            }
+        }
     });
 
     currentClient.on('disconnected', (reason) => {
@@ -906,6 +931,27 @@ function disconnectAndLogout() {
     });
 }
 
+async function applySenderName(name, syncProfile = true) {
+    const cleanName = String(name || config.siteName || 'مواعيد').trim().slice(0, 40) || 'مواعيد';
+    if (whatsappState.account) {
+        whatsappState.account.name = cleanName;
+    }
+    let whatsappProfileUpdated = null;
+    if (syncProfile && whatsappState.connected && client && typeof client.setDisplayName === 'function') {
+        try {
+            const ok = await client.setDisplayName(cleanName);
+            whatsappProfileUpdated = Boolean(ok);
+            if (whatsappState.account) {
+                whatsappState.account.displayNameSynced = whatsappProfileUpdated;
+            }
+        } catch {
+            whatsappProfileUpdated = false;
+        }
+    }
+    emitStatus();
+    return { senderName: cleanName, whatsappProfileUpdated };
+}
+
 module.exports = {
     start,
     getStatus,
@@ -916,4 +962,5 @@ module.exports = {
     disconnectAndLogout,
     clearPending,
     handleMessage,
+    applySenderName,
 };

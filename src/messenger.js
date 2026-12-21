@@ -11,9 +11,27 @@ function isMetaEnabled() {
     return Boolean(config.metaCloudToken && config.metaPhoneNumberId);
 }
 
+function formatOutgoingText(text) {
+    const raw = String(text || '');
+    if (!raw) return raw;
+    let sender;
+    try {
+        sender = db.getSenderSettings();
+    } catch {
+        return raw;
+    }
+    if (!sender || !sender.prefixMessages) return raw;
+    const name = String(sender.senderName || '').trim();
+    if (!name) return raw;
+    const header = `*${name}*`;
+    if (raw.startsWith(header)) return raw;
+    return `${header}\n${raw}`;
+}
+
 async function send(jid, text, options = {}) {
     const allowNonSubscriber = Boolean(options && options.allowNonSubscriber);
     let sendJid = String(jid || '').trim();
+    const finalText = formatOutgoingText(text);
 
     if (!allowNonSubscriber) {
         const contact = db.getContactByJidOrPhone(sendJid);
@@ -37,7 +55,7 @@ async function send(jid, text, options = {}) {
                 messaging_product: 'whatsapp',
                 to: phone,
                 type: 'text',
-                text: { body: text },
+                text: { body: finalText },
             }),
         });
         if (!res.ok) {
@@ -57,7 +75,7 @@ async function send(jid, text, options = {}) {
             target = resolved._serialized;
         }
     }
-    await clientRef.sendMessage(target, text);
+    await clientRef.sendMessage(target, finalText);
     return true;
 }
 
