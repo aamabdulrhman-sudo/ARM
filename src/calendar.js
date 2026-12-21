@@ -210,32 +210,81 @@ function renderConnectPage(contact, urls, activeAppointments, options = {}) {
         ? (gcalConnected
             ? `<div class="sp-section" style="border-color:var(--brand); background:var(--brand-soft);">
                 <div class="sp-section-head">
-                    <span class="sp-step-num">⚡</span>
+                    <span class="sp-step-num">✓</span>
                     <div>
-                        <div class="sp-section-title">المزامنة الفورية مع تقويم Google مفعّلة ✓</div>
-                        <div class="sp-section-sub">متصل بحساب <strong>${gcalEmail || 'Google'}</strong> — أي موعد تضيفه أو تعدّله أو تحذفه في واتساب يظهر على جوالك خلال ثانية واحدة تلقائيًا!</div>
+                        <div class="sp-section-title">المزامنة الفورية مع تقويمك مفعّلة ✓</div>
+                        <div class="sp-section-sub">متصل بحساب <strong>${gcalEmail || 'Google'}</strong> — أي موعد تضيفه أو تعدّله أو تحذفه في واتساب يتحدّث تلقائيًا على جوالك خلال ثانية واحدة بدون أي تدخل منك.</div>
                     </div>
                 </div>
                 <div class="wa-actions">
                     <form method="POST" action="${gcalSyncNowUrl}" style="display:inline;">
-                        <button type="submit" class="btn btn-sm">مزامنة جميع المواعيد الآن</button>
+                        <button type="submit" class="btn btn-sm">مزامنة المواعيد الآن</button>
                     </form>
                     <form method="POST" action="${gcalDisconnectUrl}" style="display:inline;">
-                        <button type="submit" class="btn btn-sm btn-danger">فصل تقويم Google</button>
+                        <button type="submit" class="btn btn-sm btn-danger">فصل الربط</button>
                     </form>
                 </div>
             </div>`
-            : `<div class="sp-section" style="border-color:var(--brand); background:var(--brand-soft);">
-                <div class="sp-section-head">
+            : `<div class="sp-section" style="border-color:var(--brand); background:var(--brand-soft); padding:20px;">
+                <div class="sp-section-head" style="margin-bottom:14px;">
                     <span class="sp-step-num">⚡</span>
                     <div>
-                        <div class="sp-section-title">ربط فوري وتلقائي مع تقويم Google (مزامنة خلال ثانية!)</div>
-                        <div class="sp-section-sub">الأسرع لجوالات أندرويد وهونر وآيفون — يضيف ويعدّل ويحذف مواعيدك تلقائيًا في تقويمك خلال ثانية واحدة فور إرسالها على واتساب.</div>
+                        <div class="sp-section-title" style="font-size:17px;">تفعيل التحديث التلقائي لتقويم جوالك بضغطة واحدة</div>
+                        <div class="sp-section-sub" style="margin-top:4px;">بدون إعدادات ولا نسخ روابط — اضغط الزر بالأسفل ثم اضغط <strong>«سماح»</strong> مرة واحدة فقط، وبعدها كل موعد تضيفه أو تعدّله أو تحذفه على واتساب يظهر في تقويم جوالك تلقائيًا خلال ثانية واحدة.</div>
                     </div>
                 </div>
-                <a class="btn" style="margin-top:0;" href="${gcalConnectUrl}">ربط حساب Google للمزامنة الفورية الآن</a>
+                <a class="btn" style="margin-top:0; width:100%; text-align:center; padding:13px 18px; font-size:15.5px;" href="${gcalConnectUrl}">ربط تقويم جوالك الآن (Google)</a>
             </div>`)
         : '';
+
+    const manualSectionsHtml = `
+            <!-- 1. أندرويد / هونر / سامسونج -->
+            <div class="sp-section">
+                <div class="sp-section-head">
+                    <span class="sp-step-num">1</span>
+                    <div>
+                        <div class="sp-section-title">تحميل ملف المواعيد المباشر (.ics)</div>
+                        <div class="sp-section-sub">استيراد فوري متوافق مع تقويم هونر وسامسونج وأندرويد وآيفون بدون أخطاء.</div>
+                    </div>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                    <a class="btn ${gcalEnabled ? 'btn-outline' : ''}" style="margin-top:0;" href="${safeDownload}">تنزيل وإضافة جميع المواعيد للتقويم (.ics)</a>
+                </div>
+            </div>
+
+            <!-- 2. آيفون وآيباد وMac -->
+            <div class="sp-section">
+                <div class="sp-section-head">
+                    <span class="sp-step-num">2</span>
+                    <div>
+                        <div class="sp-section-title">أجهزة آيفون وآيباد وMac (Apple Calendar)</div>
+                        <div class="sp-section-sub">اشتراك مباشر بضغطة واحدة في تقويم Apple.</div>
+                    </div>
+                </div>
+                <a class="btn btn-outline" style="margin-top:0;" href="${safeWebcal}">إضافة مباشرة إلى تقويم آيفون / Mac</a>
+            </div>
+
+            <!-- 3. رابط الاشتراك اليدوي -->
+            <div class="sp-section">
+                <div class="sp-section-head">
+                    <span class="sp-step-num">3</span>
+                    <div>
+                        <div class="sp-section-title">رابط الاشتراك اليدوي (Outlook / تطبيقات التقويم الأخرى)</div>
+                        <div class="sp-section-sub">حافظ على سرّية هذا الرابط؛ فهو مخصص لمواعيدك الخاصة فقط.</div>
+                    </div>
+                </div>
+                <div class="webhook-url-box" style="margin-bottom:0;">
+                    <code id="calUrlCode">${safeIcs}</code>
+                    <button type="button" class="btn btn-sm btn-outline" id="copyCalBtn">نسخ الرابط</button>
+                </div>
+            </div>`;
+
+    const fallbackWrapperHtml = gcalEnabled
+        ? `<details style="margin:14px 0 6px;">
+                <summary style="cursor:pointer; font-weight:700; color:var(--text-muted); padding:10px 4px; font-size:14px;">خيارات أخرى (آيفون Apple Calendar / Outlook / تحميل يدوي)</summary>
+                <div style="margin-top:10px;">${manualSectionsHtml}</div>
+            </details>`
+        : manualSectionsHtml;
 
     const apptRowsHtml = appts.length
         ? appts.slice(0, 20).map((a) => {
@@ -287,56 +336,11 @@ function renderConnectPage(contact, urls, activeAppointments, options = {}) {
             ${flashMsg ? `<div class="success-box" style="margin:0 0 16px;">${flashMsg}</div>` : ''}
             ${flashErr ? `<div class="error-box" style="margin:0 0 16px;">${flashErr}</div>` : ''}
             ${gcalBlockHtml}
-
-            <!-- 1. أندرويد / هونر / سامسونج -->
-            <div class="sp-section">
-                <div class="sp-section-head">
-                    <span class="sp-step-num">1</span>
-                    <div>
-                        <div class="sp-section-title">جوالات أندرويد (هونر Honor / سامسونج / Google)</div>
-                        <div class="sp-section-sub">استيراد فوري لملف المواعيد متوافق مع تقويم هونر وسامسونج وتقويم جوجل بدون أخطاء.</div>
-                    </div>
-                </div>
-                <div style="display:flex; flex-direction:column; gap:8px;">
-                    <a class="btn" style="margin-top:0;" href="${safeDownload}">تنزيل وإضافة جميع المواعيد للتقويم (.ics)</a>
-                </div>
-                <div class="secret-hint" style="margin-top:10px;">
-                    <strong>ملاحظة عن سرعة المزامنة عبر رابط URL:</strong><br>
-                    • تقويم Google عند الإضافة «من عنوان URL» يحدّث الرابط كل 12–24 ساعة من طرف Google نفسها (وهذا سبب تأخر ظهور المواعيد الجديدة فيه).<br>
-                    • للمزامنة السريعة على أندرويد وهونر: استخدم <strong>الربط الفوري مع Google</strong> أعلاه (مزامنة خلال ثانية واحدة)، أو تطبيق <strong>ICSx⁵</strong> المجاني لمزامنة رابط .ics كل 15 دقيقة، أو زر <strong>«+ تقويم Google»</strong> بجانب كل موعد بالأسفل للإضافة الفورية بضغطة واحدة.
-                </div>
-            </div>
-
-            <!-- 2. آيفون وآيباد وMac -->
-            <div class="sp-section">
-                <div class="sp-section-head">
-                    <span class="sp-step-num">2</span>
-                    <div>
-                        <div class="sp-section-title">أجهزة آيفون وآيباد وMac (Apple Calendar)</div>
-                        <div class="sp-section-sub">اشتراك مباشر بضغطة واحدة يتحدّث تلقائيًا مع كل موعد جديد في واتساب.</div>
-                    </div>
-                </div>
-                <a class="btn btn-outline" style="margin-top:0;" href="${safeWebcal}">إضافة مباشرة إلى تقويم آيفون / Mac</a>
-            </div>
-
-            <!-- 3. رابط الاشتراك اليدوي -->
-            <div class="sp-section">
-                <div class="sp-section-head">
-                    <span class="sp-step-num">3</span>
-                    <div>
-                        <div class="sp-section-title">رابط الاشتراك التلقائي (Google Web / Outlook / أي تقويم)</div>
-                        <div class="sp-section-sub">حافظ على سرّية هذا الرابط؛ فهو مخصص لمواعيدك الخاصة فقط.</div>
-                    </div>
-                </div>
-                <div class="webhook-url-box" style="margin-bottom:0;">
-                    <code id="calUrlCode">${safeIcs}</code>
-                    <button type="button" class="btn btn-sm btn-outline" id="copyCalBtn">نسخ الرابط</button>
-                </div>
-            </div>
+            ${fallbackWrapperHtml}
 
             <!-- مواعيدك القادمة للإضافة الفورية بضغطة واحدة -->
             <div class="sp-orders-divider">
-                <h2 style="margin:0 0 12px; font-size:17px;">مواعيدك القادمة (إضافة سريعة لتقويم Google أو .ics)</h2>
+                <h2 style="margin:0 0 12px; font-size:17px;">مواعيدك القادمة (${appts.length})</h2>
                 ${apptRowsHtml}
             </div>
         </div>

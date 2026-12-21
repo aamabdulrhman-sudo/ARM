@@ -794,6 +794,15 @@
                             price: fmtMoney(data.order.finalPrice),
                             currency: data.order.currency || I18N.t('sarCurrency'),
                         });
+                        if (data.calendarConnectUrl) {
+                            const calBtn = document.createElement('a');
+                            calBtn.className = 'btn btn-sm';
+                            calBtn.href = data.calendarConnectUrl;
+                            calBtn.target = '_blank';
+                            calBtn.rel = 'noopener';
+                            calBtn.textContent = I18N.t('subCalConnectBtn');
+                            actionsEl.appendChild(calBtn);
+                        }
                         try { window.history.replaceState({}, '', '/'); } catch {}
                         return;
                     }

@@ -977,7 +977,14 @@ function createServer() {
             return res.status(404).json({ error: 'لم يتم العثور على طلب الدفع', errorEn: 'Payment order not found' });
         }
         if (order.status === 'paid') {
-            return res.json({ ok: true, status: 'paid', order: formatPublicOrder(order) });
+            const calToken = db.ensureCalendarToken(order.jid);
+            const calUrls = calToken ? calendar.getCalendarUrls(calToken, req) : null;
+            return res.json({
+                ok: true,
+                status: 'paid',
+                calendarConnectUrl: calUrls ? calUrls.connectUrl : '',
+                order: formatPublicOrder(order),
+            });
         }
 
         const streamSettings = db.getStreamPaySettings();
@@ -993,10 +1000,13 @@ function createServer() {
                     streamPaymentId: check.streamPaymentId,
                     via: 'redirect_verify',
                 });
+                const calToken = db.ensureCalendarToken(order.jid);
+                const calUrls = calToken ? calendar.getCalendarUrls(calToken, req) : null;
                 return res.json({
                     ok: true,
                     status: 'paid',
                     alreadyRegistered: Boolean(done.alreadyRegistered),
+                    calendarConnectUrl: calUrls ? calUrls.connectUrl : '',
                     order: formatPublicOrder(done.order),
                 });
             }
