@@ -8,6 +8,7 @@ const messenger = require('./messenger');
 const streampay = require('./streampay');
 const agent = require('./agent');
 const calendar = require('./calendar');
+const gcal = require('./gcal');
 const { config } = require('./config');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -469,12 +470,18 @@ function createServer() {
         }
         const rows = db.listActive(contact.jid);
         const isDownload = req.query.download === '1' || req.query.download === 'true';
-        const ics = calendar.buildIcsForContact(contact, rows, { ensureNonEmpty: isDownload });
+        const ics = calendar.buildIcsForContact(contact, rows, { ensureNonEmpty: isDownload, isFeed: !isDownload });
+        const etag = `"${crypto.createHash('sha1').update(ics).digest('hex')}"`;
         res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
         res.setHeader('Content-Disposition', isDownload
             ? 'attachment; filename="mawaid-calendar.ics"'
             : 'inline; filename="mawaid-calendar.ics"');
-        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+        res.setHeader('CDN-Cache-Control', 'no-store');
+        res.setHeader('Cloudflare-CDN-Cache-Control', 'no-store');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('ETag', etag);
+        res.setHeader('Last-Modified', new Date().toUTCString());
         res.send(ics);
     });
 
@@ -484,10 +491,12 @@ function createServer() {
             return res.status(404).type('text/plain; charset=utf-8').send('التقويم غير موجود أو تم إلغاء الاشتراك');
         }
         const rows = db.listActive(contact.jid);
-        const ics = calendar.buildIcsForContact(contact, rows, { ensureNonEmpty: true });
+        const ics = calendar.buildIcsForContact(contact, rows, { ensureNonEmpty: true, isFeed: false });
         res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
         res.setHeader('Content-Disposition', 'attachment; filename="mawaid-calendar.ics"');
-        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+        res.setHeader('CDN-Cache-Control', 'no-store');
+        res.setHeader('Cloudflare-CDN-Cache-Control', 'no-store');
         res.send(ics);
     });
 
@@ -504,7 +513,8 @@ function createServer() {
         const ics = calendar.buildIcsForContact(contact, [appt]);
         res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
         res.setHeader('Content-Disposition', `attachment; filename="mawaid-event-${appt.id}.ics"`);
-        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+        res.setHeader('CDN-Cache-Control', 'no-store');
         res.send(ics);
     });
 
@@ -516,7 +526,62 @@ function createServer() {
         const rows = db.listActive(contact.jid);
         const urls = calendar.getCalendarUrls(contact.calendar_token, req);
         res.setHeader('Cache-Control', 'no-store');
-        res.type('text/html; charset=utf-8').send(calendar.renderConnectPage(contact, urls, rows));
+        res.type('text/html; charset=utf-8').send(calendar.renderConnectPage(contact, urls, rows, {
+            gcalEnabled: gcal.isConfigured(),
+            flashMsg: req.query.msg ? String(req.query.msg) : '',
+            flashErr: req.query.err ? String(req.query.err) : '',
+        }));
+    });
+
+    app.get('/cal/:token/google/connect', (req, res) => {
+        const contact = db.getContactByCalendarToken(req.params.token);
+        if (!contact) return res.status(404).send('رابط غير صالح');
+        if (!gcal.isConfigured()) {
+            return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?err=${encodeURIComponent('المزامنة الفورية مع Google غير مفعّلة حاليًا')}`);
+        }
+        try {
+            const url = gcal.buildAuthUrl(contact.calendar_token, req);
+            return res.redirect(url);
+        } catch (err) {
+            return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?err=${encodeURIComponent(err.message || 'تعذر بدء الربط')}`);
+        }
+    });
+
+    app.post('/cal/:token/google/sync', async (req, res) => {
+        const contact = db.getContactByCalendarToken(req.params.token);
+        if (!contact) return res.status(404).send('رابط غير صالح');
+        try {
+            const r = await gcal.syncAllActiveForContact(contact.jid);
+            return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?msg=${encodeURIComponent(`تمت مزامنة ${r.syncedCount} من ${r.total} موعد مع تقويم Google فورًا ✓`)}`);
+        } catch (err) {
+            return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?err=${encodeURIComponent('تعذرت المزامنة حاليًا')}`);
+        }
+    });
+
+    app.post('/cal/:token/google/disconnect', (req, res) => {
+        const contact = db.getContactByCalendarToken(req.params.token);
+        if (!contact) return res.status(404).send('رابط غير صالح');
+        db.setContactGoogleCalendar(contact.jid, null, '');
+        return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?msg=${encodeURIComponent('تم فصل ربط تقويم Google بنجاح')}`);
+    });
+
+    app.get('/api/google-calendar/callback', async (req, res) => {
+        const token = String(req.query.state || '').trim();
+        const code = String(req.query.code || '').trim();
+        const error = String(req.query.error || '').trim();
+        const contact = db.getContactByCalendarToken(token);
+        if (!contact) return res.status(400).type('text/plain; charset=utf-8').send('رابط الربط غير صالح');
+        if (error || !code) {
+            return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?err=${encodeURIComponent('تم إلغاء الربط مع Google Calendar')}`);
+        }
+        try {
+            const { tokens, email } = await gcal.exchangeCode(code, req);
+            db.setContactGoogleCalendar(contact.jid, tokens, email);
+            const sync = await gcal.syncAllActiveForContact(contact.jid);
+            return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?msg=${encodeURIComponent(`تم الربط الفوري مع تقويم Google (${email || 'حسابك'}) ومزامنة ${sync.syncedCount} موعد خلال لحظة ⚡`)}`);
+        } catch (err) {
+            return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?err=${encodeURIComponent('فشل إكمال الربط مع Google: ' + (err && err.message ? err.message : ''))}`);
+        }
     });
 
     app.post('/api/subscribe', (req, res) => {
@@ -1528,6 +1593,48 @@ function createServer() {
                 errorEn: `AI Agent test failed: ${err && err.message ? err.message : 'Unknown error'}`,
             });
         }
+    });
+
+    app.get('/api/admin/google-calendar', requireAuth, (req, res) => {
+        const s = db.getGoogleCalSettings();
+        res.json({
+            settings: {
+                enabled: Boolean(s.enabled),
+                clientId: s.clientId || '',
+                hasClientSecret: Boolean(s.clientSecret),
+                configured: gcal.isConfigured(s),
+                redirectUri: gcal.getRedirectUri(req),
+                connectedSubscribers: db.countGoogleCalendarConnected(),
+            },
+        });
+    });
+
+    app.put('/api/admin/google-calendar', requireAuth, (req, res) => {
+        const body = req.body || {};
+        const current = db.getGoogleCalSettings();
+        const enabled = Boolean(body.enabled);
+        const clientId = body.clientId !== undefined ? String(body.clientId || '').trim() : current.clientId;
+        const clientSecret = body.clearClientSecret
+            ? ''
+            : (String(body.clientSecret || '').trim() || current.clientSecret);
+        if (enabled && (!clientId || !clientSecret)) {
+            return res.status(400).json({
+                error: 'يرجى إدخال Google Client ID وClient Secret قبل تفعيل المزامنة الفورية',
+                errorEn: 'Please enter Google Client ID and Client Secret before enabling instant sync',
+            });
+        }
+        const saved = db.saveGoogleCalSettings({ enabled, clientId, clientSecret });
+        res.json({
+            ok: true,
+            settings: {
+                enabled: Boolean(saved.enabled),
+                clientId: saved.clientId || '',
+                hasClientSecret: Boolean(saved.clientSecret),
+                configured: gcal.isConfigured(saved),
+                redirectUri: gcal.getRedirectUri(req),
+                connectedSubscribers: db.countGoogleCalendarConnected(),
+            },
+        });
     });
 
     app.get('/api/admin/streampay', requireAuth, (req, res) => {

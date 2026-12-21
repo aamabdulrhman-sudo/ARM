@@ -136,7 +136,7 @@ function buildEventLines(appt, tokenPrefix, brandName, nowStamp) {
 }
 
 // Strict RFC 5545 generator compatible with Honor/Huawei/Samsung/Android, Google, Apple, and Outlook
-function buildIcsForContact(contact, appointments, { ensureNonEmpty = false } = {}) {
+function buildIcsForContact(contact, appointments, { ensureNonEmpty = false, isFeed = false } = {}) {
     let brandName = config.siteName || 'مواعيد';
     try { brandName = db.getSenderSettings().senderName || brandName; } catch {}
 
@@ -155,6 +155,9 @@ function buildIcsForContact(contact, appointments, { ensureNonEmpty = false } = 
         `X-WR-CALNAME:${escapeIcsText(calName)}`,
         'X-WR-TIMEZONE:Asia/Riyadh',
     ];
+    if (isFeed) {
+        lines.push('X-PUBLISHED-TTL:PT5M');
+    }
 
     const list = Array.isArray(appointments) ? appointments : [];
     for (const appt of list) {
@@ -185,7 +188,7 @@ function escapeHtml(s) {
         .replace(/'/g, '&#39;');
 }
 
-function renderConnectPage(contact, urls, activeAppointments) {
+function renderConnectPage(contact, urls, activeAppointments, options = {}) {
     let brandName = config.siteName || 'مواعيد';
     try { brandName = db.getSenderSettings().senderName || brandName; } catch {}
     const safeBrand = escapeHtml(brandName);
@@ -194,6 +197,45 @@ function renderConnectPage(contact, urls, activeAppointments) {
     const safeIcs = escapeHtml(urls.icsUrl);
     const safeDownload = escapeHtml(urls.downloadUrl);
     const appts = Array.isArray(activeAppointments) ? activeAppointments : [];
+    const gcalEnabled = Boolean(options.gcalEnabled);
+    const gcalConnected = Boolean(contact.google_cal_connected);
+    const gcalEmail = escapeHtml(contact.google_cal_email || '');
+    const flashMsg = options.flashMsg ? escapeHtml(options.flashMsg) : '';
+    const flashErr = options.flashErr ? escapeHtml(options.flashErr) : '';
+    const gcalConnectUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/google/connect`);
+    const gcalSyncNowUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/google/sync`);
+    const gcalDisconnectUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/google/disconnect`);
+
+    const gcalBlockHtml = gcalEnabled
+        ? (gcalConnected
+            ? `<div class="sp-section" style="border-color:var(--brand); background:var(--brand-soft);">
+                <div class="sp-section-head">
+                    <span class="sp-step-num">⚡</span>
+                    <div>
+                        <div class="sp-section-title">المزامنة الفورية مع تقويم Google مفعّلة ✓</div>
+                        <div class="sp-section-sub">متصل بحساب <strong>${gcalEmail || 'Google'}</strong> — أي موعد تضيفه أو تعدّله أو تحذفه في واتساب يظهر على جوالك خلال ثانية واحدة تلقائيًا!</div>
+                    </div>
+                </div>
+                <div class="wa-actions">
+                    <form method="POST" action="${gcalSyncNowUrl}" style="display:inline;">
+                        <button type="submit" class="btn btn-sm">مزامنة جميع المواعيد الآن</button>
+                    </form>
+                    <form method="POST" action="${gcalDisconnectUrl}" style="display:inline;">
+                        <button type="submit" class="btn btn-sm btn-danger">فصل تقويم Google</button>
+                    </form>
+                </div>
+            </div>`
+            : `<div class="sp-section" style="border-color:var(--brand); background:var(--brand-soft);">
+                <div class="sp-section-head">
+                    <span class="sp-step-num">⚡</span>
+                    <div>
+                        <div class="sp-section-title">ربط فوري وتلقائي مع تقويم Google (مزامنة خلال ثانية!)</div>
+                        <div class="sp-section-sub">الأسرع لجوالات أندرويد وهونر وآيفون — يضيف ويعدّل ويحذف مواعيدك تلقائيًا في تقويمك خلال ثانية واحدة فور إرسالها على واتساب.</div>
+                    </div>
+                </div>
+                <a class="btn" style="margin-top:0;" href="${gcalConnectUrl}">ربط حساب Google للمزامنة الفورية الآن</a>
+            </div>`)
+        : '';
 
     const apptRowsHtml = appts.length
         ? appts.slice(0, 20).map((a) => {
@@ -242,6 +284,9 @@ function renderConnectPage(contact, urls, activeAppointments) {
             <p class="muted" style="margin:0 0 18px;">
                 مرحبًا <strong>${safeName || 'بك'}</strong> — هذا التقويم خاص بمواعيدك وحدك فقط (${appts.length} موعد نشط) ولا يتداخل مع أي مشترك آخر.
             </p>
+            ${flashMsg ? `<div class="success-box" style="margin:0 0 16px;">${flashMsg}</div>` : ''}
+            ${flashErr ? `<div class="error-box" style="margin:0 0 16px;">${flashErr}</div>` : ''}
+            ${gcalBlockHtml}
 
             <!-- 1. أندرويد / هونر / سامسونج -->
             <div class="sp-section">
@@ -256,10 +301,9 @@ function renderConnectPage(contact, urls, activeAppointments) {
                     <a class="btn" style="margin-top:0;" href="${safeDownload}">تنزيل وإضافة جميع المواعيد للتقويم (.ics)</a>
                 </div>
                 <div class="secret-hint" style="margin-top:10px;">
-                    <strong>للمزامنة التلقائية المستمرة على أندرويد وهونر:</strong><br>
-                    1) انسخ رابط الاشتراك بالأسفل.<br>
-                    2) افتح <strong>calendar.google.com</strong> من متصفح كروم (فعّل «الموقع الإلكتروني المخصص لسطح المكتب») ← الإعدادات ← إضافة تقويم ← <strong>من عنوان URL</strong> ← الصق الرابط.<br>
-                    3) ستظهر جميع مواعيدك وتتحدث تلقائيًا داخل تطبيق <strong>تقويم Google</strong> و<strong>تقويم هونر</strong> المرتبط بحسابك.
+                    <strong>ملاحظة عن سرعة المزامنة عبر رابط URL:</strong><br>
+                    • تقويم Google عند الإضافة «من عنوان URL» يحدّث الرابط كل 12–24 ساعة من طرف Google نفسها (وهذا سبب تأخر ظهور المواعيد الجديدة فيه).<br>
+                    • للمزامنة السريعة على أندرويد وهونر: استخدم <strong>الربط الفوري مع Google</strong> أعلاه (مزامنة خلال ثانية واحدة)، أو تطبيق <strong>ICSx⁵</strong> المجاني لمزامنة رابط .ics كل 15 دقيقة، أو زر <strong>«+ تقويم Google»</strong> بجانب كل موعد بالأسفل للإضافة الفورية بضغطة واحدة.
                 </div>
             </div>
 

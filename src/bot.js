@@ -13,6 +13,7 @@ const queries = require('./queries');
 const messenger = require('./messenger');
 const reminders = require('./reminders');
 const calendar = require('./calendar');
+const gcal = require('./gcal');
 const { config } = require('./config');
 
 const HELP_TEXT = [
@@ -177,29 +178,38 @@ function resetStateForInit() {
     emitStatus();
 }
 
-function addAppointment(jid, title, eventAt) {
+async function addAppointment(jid, title, eventAt) {
     const subStatus = db.checkSubscriptionStatus(jid);
     if (!subStatus.active) {
         const baseUrl = calendar.getEffectiveBaseUrl();
-        return messenger.send(jid, [
+        await messenger.send(jid, [
             `⏰ انتهت مدة اشتراكك في «${subStatus.planName}».`,
             'جدّد اشتراكك الآن في دقيقة واحدة للاستمرار في تسجيل المواعيد والتذكيرات ومزامنة تقويمك:',
             `${baseUrl}/#subscribe`,
-        ].join('\n')).then(() => null);
+        ].join('\n'));
+        return null;
     }
     title = (title || 'موعد').trim().slice(0, 200) || 'موعد';
     const slots = reminders.reminderSlots(eventAt);
     const now = Date.now();
     const next = slots.find((s) => s.at.getTime() > now) || null;
     const id = db.addAppointment(jid, title, eventAt.getTime(), next ? next.stage : 2, next ? next.at.getTime() : null);
+    const createdAppt = db.getById(id);
+    const syncRes = await gcal.syncCreateEvent(jid, createdAppt);
     const hijri = dates.formatHijri(eventAt);
-    return messenger.send(jid, [
+    let brandName = config.siteName || 'مواعيد';
+    try { brandName = db.getSenderSettings().senderName || brandName; } catch {}
+    await messenger.send(jid, [
         `✅ تم تسجيل الموعد رقم ${id}`,
         `📌 ${title}`,
         `🗓 ${dates.formatDateTime(eventAt)}`,
         hijri ? `🌙 ${hijri}` : null,
-        '⏰ التذكير: يوم قبل الموعد ومساء يومه',
-    ].filter(Boolean).join('\n')).then(() => id);
+        '⏰ التذكير: يوم قبل الموعد وصباح يومه',
+        syncRes && syncRes.synced
+            ? '⚡ تمت المزامنة الفورية مع تقويم Google الخاص بك'
+            : `📅 إضافة فورية لتقويم Google:\n${calendar.buildGoogleEventUrl(createdAppt, brandName)}`,
+    ].filter(Boolean).join('\n'));
+    return id;
 }
 
 function formatRows(rows) {
@@ -224,7 +234,11 @@ async function sendList(jid, range) {
 }
 
 async function handleDeleteById(jid, id) {
+    const existing = db.getById(id);
     const ok = db.cancel(id, jid);
+    if (ok && existing && existing.google_event_id) {
+        await gcal.syncDeleteEvent(jid, existing.google_event_id);
+    }
     return messenger.send(jid, ok
         ? `🗑 تم حذف الموعد رقم ${id}`
         : 'لم أجد موعدًا نشطًا بهذا الرقم — أرسل "موعودي" لعرض الأرقام');

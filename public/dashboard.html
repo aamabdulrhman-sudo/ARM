@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>لوحة المشرف — مواعيد</title>
-    <link rel="stylesheet" href="/style.css?v=20261221e">
-    <script src="/i18n.js?v=20261221e"></script>
+    <link rel="stylesheet" href="/style.css?v=20261221f">
+    <script src="/i18n.js?v=20261221f"></script>
 </head>
 <body>
     <header class="topbar">
@@ -49,6 +49,10 @@
             <button type="button" class="dash-tab" data-dash-tab="streampay" role="tab" aria-selected="false">
                 <span class="tab-dot" id="dotStreamPay"></span>
                 <span data-i18n="tabStreamPay">بوابة الدفع StreamPay</span>
+            </button>
+            <button type="button" class="dash-tab" data-dash-tab="calendar" role="tab" aria-selected="false">
+                <span class="tab-dot" id="dotGcal"></span>
+                <span data-i18n="tabCalendar">مزامنة التقويم</span>
             </button>
         </div>
 
@@ -625,6 +629,72 @@
             </div>
         </div>
         </section>
+
+        <!-- تبويب 6: مزامنة التقويم الفورية (Google Calendar API) -->
+        <section class="dash-panel" id="panel-calendar">
+            <div class="card">
+                <div class="wa-header">
+                    <div>
+                        <h2 data-i18n="gcalTitle">المزامنة الفورية مع Google Calendar (خلال ثانية واحدة)</h2>
+                        <div class="muted" data-i18n="gcalSub">الاشتراك التقليدي برابط .ics في تقويم Google يتحدث كل 12–24 ساعة من طرف Google نفسها؛ تفعيل ربط Google OAuth هنا يدفع كل موعد جديد أو تعديل أو حذف مباشرة لتقويم المشترك خلال أقل من ثانية واحدة!</div>
+                    </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                        <span class="badge past" id="gcalStatusBadge" data-i18n="spStatusDisabled">غير مفعّلة</span>
+                        <span class="badge info" id="gcalCountBadge">0</span>
+                    </div>
+                </div>
+
+                <div class="sp-section">
+                    <div class="sp-section-head">
+                        <span class="sp-step-num">1</span>
+                        <div>
+                            <div class="sp-section-title" data-i18n="gcalStep1Title">رابط إعادة التوجيه (Authorized Redirect URI)</div>
+                            <div class="sp-section-sub" data-i18n="gcalStep1Sub">من Google Cloud Console ← APIs &amp; Services ← Credentials ← أنشئ OAuth Client ID (نوع Web Application) وأضف هذا الرابط:</div>
+                        </div>
+                    </div>
+                    <div class="webhook-url-box" style="margin-bottom:0;">
+                        <code id="gcalRedirectDisplay">https://arm.aaam.sa/api/google-calendar/callback</code>
+                        <button type="button" class="btn btn-sm btn-outline" id="copyGcalRedirectBtn" data-i18n="spCopyWebhookBtn">نسخ الرابط</button>
+                    </div>
+                </div>
+
+                <form id="gcalForm">
+                    <div class="sp-section">
+                        <div class="sp-section-head">
+                            <span class="sp-step-num">2</span>
+                            <div>
+                                <div class="sp-section-title" data-i18n="gcalStep2Title">بيانات ربط Google Calendar API</div>
+                                <div class="sp-section-sub" data-i18n="gcalStep2Sub">تأكد من تفعيل «Google Calendar API» داخل نفس المشروع في Google Cloud.</div>
+                            </div>
+                        </div>
+                        <div style="margin-bottom:12px;">
+                            <label for="gcalEnabled" data-i18n="gcalEnableLabel">حالة المزامنة الفورية</label>
+                            <select id="gcalEnabled">
+                                <option value="false" data-i18n="gcalEnableOff">معطّلة (استخدام رابط .ics والإضافة السريعة فقط)</option>
+                                <option value="true" data-i18n="gcalEnableOn">مفعّلة (دفع فوري خلال ثانية لتقويم Google الخاص بكل مشترك)</option>
+                            </select>
+                        </div>
+                        <div class="sp-grid-2">
+                            <div>
+                                <label for="gcalClientId" data-i18n="gcalClientIdLabel">Google Client ID</label>
+                                <input type="text" id="gcalClientId" dir="ltr" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
+                            </div>
+                            <div>
+                                <label for="gcalClientSecret" data-i18n="gcalClientSecretLabel">Google Client Secret</label>
+                                <input type="password" id="gcalClientSecret" dir="ltr" placeholder="GOCSPX-..." autocomplete="new-password">
+                                <div class="secret-hint" id="gcalSecretHint"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="error-box" id="gcalError" style="display:none; margin-top:10px;"></div>
+                    <div class="success-box" id="gcalSuccess" style="display:none; margin-top:10px;"></div>
+                    <div class="wa-actions" style="margin-top:14px;">
+                        <button type="submit" class="btn btn-sm" id="gcalSaveBtn" data-i18n="gcalSaveBtn">حفظ إعدادات المزامنة الفورية</button>
+                    </div>
+                </form>
+            </div>
+        </section>
         <div class="footer-note" data-i18n="footerAdmin">مواعيد — لوحة الإدارة</div>
     </main>
 
@@ -809,7 +879,7 @@
 
         /* ===== نظام التبويبات للوحة التحكم ===== */
         function setDashTab(tabName) {
-            const valid = ['subscribers', 'plans', 'whatsapp', 'agent', 'streampay'];
+            const valid = ['subscribers', 'plans', 'whatsapp', 'agent', 'streampay', 'calendar'];
             const target = valid.includes(tabName) ? tabName : 'subscribers';
             for (const btn of document.querySelectorAll('.dash-tab')) {
                 const isAct = btn.getAttribute('data-dash-tab') === target;
@@ -1456,6 +1526,70 @@
         let lastStreamPay = null;
         let lastPayOrders = [];
         let lastAgent = null;
+        let lastGcal = null;
+
+        function renderGcal(s) {
+            if (!s) return;
+            lastGcal = s;
+            document.getElementById('gcalEnabled').value = s.enabled ? 'true' : 'false';
+            document.getElementById('gcalClientId').value = s.clientId || '';
+            document.getElementById('gcalClientSecret').value = '';
+            document.getElementById('gcalSecretHint').textContent = s.hasClientSecret
+                ? I18N.t('spSecretSavedHint')
+                : I18N.t('gcalSecretEmptyHint');
+            document.getElementById('gcalRedirectDisplay').textContent = s.redirectUri || (window.location.origin + '/api/google-calendar/callback');
+            const badge = document.getElementById('gcalStatusBadge');
+            badge.className = 'badge ' + (s.configured ? 'active' : 'past');
+            badge.textContent = s.configured ? I18N.t('spStatusEnabled') : I18N.t('spStatusDisabled');
+            document.getElementById('gcalCountBadge').textContent = I18N.t('gcalConnectedCount', { count: s.connectedSubscribers || 0 });
+            const dot = document.getElementById('dotGcal');
+            if (dot) dot.classList.toggle('ok', Boolean(s.configured));
+        }
+
+        function loadGcal() {
+            fetch('/api/admin/google-calendar')
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d) => { if (d && d.settings) renderGcal(d.settings); })
+                .catch(() => {});
+        }
+
+        document.getElementById('copyGcalRedirectBtn').addEventListener('click', (e) => {
+            const txt = document.getElementById('gcalRedirectDisplay').textContent.trim();
+            if (txt) copyText(txt, e.currentTarget, 'spCopyWebhookBtn');
+        });
+
+        document.getElementById('gcalForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById('gcalSaveBtn');
+            const errBox = document.getElementById('gcalError');
+            const okBox = document.getElementById('gcalSuccess');
+            errBox.style.display = 'none';
+            okBox.style.display = 'none';
+            btn.disabled = true;
+            btn.textContent = I18N.t('spSaving');
+            try {
+                const res = await fetch('/api/admin/google-calendar', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        enabled: document.getElementById('gcalEnabled').value === 'true',
+                        clientId: document.getElementById('gcalClientId').value.trim(),
+                        clientSecret: document.getElementById('gcalClientSecret').value.trim(),
+                    }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(apiErr(data, 'Failed to save Google Calendar settings'));
+                renderGcal(data.settings);
+                okBox.textContent = I18N.t('gcalSavedOk');
+                okBox.style.display = 'block';
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = I18N.t('gcalSaveBtn');
+            }
+        });
 
         function renderAgent(s) {
             if (!s) return;
@@ -1796,6 +1930,7 @@
             if (lastContacts) renderContacts(lastContacts, lastOwner);
             if (lastStreamPay) renderStreamPay(lastStreamPay);
             if (lastAgent) renderAgent(lastAgent);
+            if (lastGcal) renderGcal(lastGcal);
             renderPlansAdmin(lastPlansList);
             renderPayOrders(lastPayOrders);
             renderPromos(lastPromos);
@@ -1806,6 +1941,7 @@
         loadPromos();
         loadSender();
         loadAgent();
+        loadGcal();
         loadStreamPay();
         loadPayOrders();
         loadContacts();

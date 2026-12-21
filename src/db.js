@@ -151,7 +151,18 @@ function init() {
     if (!contactCols.has('free_trial_used')) {
         db.exec('ALTER TABLE contacts ADD COLUMN free_trial_used INTEGER NOT NULL DEFAULT 0');
     }
+    if (!contactCols.has('google_cal_tokens')) {
+        db.exec("ALTER TABLE contacts ADD COLUMN google_cal_tokens TEXT NOT NULL DEFAULT ''");
+    }
+    if (!contactCols.has('google_cal_email')) {
+        db.exec("ALTER TABLE contacts ADD COLUMN google_cal_email TEXT NOT NULL DEFAULT ''");
+    }
     db.exec('CREATE INDEX IF NOT EXISTS idx_contacts_cal_token ON contacts(calendar_token)');
+
+    const apptCols = new Set(db.prepare('PRAGMA table_info(appointments)').all().map((c) => c.name));
+    if (!apptCols.has('google_event_id')) {
+        db.exec("ALTER TABLE appointments ADD COLUMN google_event_id TEXT NOT NULL DEFAULT ''");
+    }
 
     const orderCols = new Set(db.prepare('PRAGMA table_info(payment_orders)').all().map((c) => c.name));
     if (!orderCols.has('plan_id')) {
@@ -214,6 +225,33 @@ function cancel(id, chatJid) {
     if (!row || row.chat_jid !== chatJid || row.status !== 'active') return false;
     db.prepare("UPDATE appointments SET status = 'cancelled', next_reminder_at = NULL WHERE id = ?").run(id);
     return true;
+}
+
+function setAppointmentGoogleEventId(id, googleEventId) {
+    db.prepare('UPDATE appointments SET google_event_id = ? WHERE id = ?').run(String(googleEventId || ''), Number(id));
+}
+
+function setContactGoogleCalendar(jid, tokensObj, email = '') {
+    const raw = tokensObj ? JSON.stringify(tokensObj) : '';
+    db.prepare('UPDATE contacts SET google_cal_tokens = ?, google_cal_email = ? WHERE jid = ?')
+        .run(raw, String(email || '').trim().slice(0, 160), String(jid));
+}
+
+function getContactGoogleCalendar(jid) {
+    const row = db.prepare('SELECT jid, google_cal_tokens, google_cal_email FROM contacts WHERE jid = ?').get(String(jid || ''));
+    if (!row || !row.google_cal_tokens) return null;
+    try {
+        const tokens = JSON.parse(row.google_cal_tokens);
+        if (!tokens || (!tokens.refresh_token && !tokens.access_token)) return null;
+        return { tokens, email: row.google_cal_email || '' };
+    } catch {
+        return null;
+    }
+}
+
+function countGoogleCalendarConnected() {
+    const row = db.prepare("SELECT COUNT(*) AS c FROM contacts WHERE google_cal_tokens != ''").get();
+    return Number((row && row.c) || 0);
 }
 
 function updateAppointment(id, chatJid, { title, eventAtMs, stage, nextReminderAtMs }) {
@@ -436,7 +474,8 @@ function normalizePhone(raw) {
 function getContact(jid) {
     return db.prepare(`
         SELECT jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit,
-               calendar_token, plan_id, plan_name, subscription_started_at, subscription_expires_at, free_trial_used
+               calendar_token, plan_id, plan_name, subscription_started_at, subscription_expires_at, free_trial_used,
+               google_cal_email, (CASE WHEN google_cal_tokens != '' THEN 1 ELSE 0 END) AS google_cal_connected
         FROM contacts WHERE jid = ?
     `).get(jid) || null;
 }
@@ -446,7 +485,8 @@ function getContactByCalendarToken(token) {
     if (!/^[a-f0-9]{24,64}$/i.test(clean)) return null;
     return db.prepare(`
         SELECT jid, name, updated_at, promo_code, final_price, plan_tier, appointment_limit,
-               calendar_token, plan_id, plan_name, subscription_started_at, subscription_expires_at, free_trial_used
+               calendar_token, plan_id, plan_name, subscription_started_at, subscription_expires_at, free_trial_used,
+               google_cal_email, (CASE WHEN google_cal_tokens != '' THEN 1 ELSE 0 END) AS google_cal_connected
         FROM contacts WHERE calendar_token = ?
     `).get(clean) || null;
 }
@@ -1032,6 +1072,35 @@ function saveAgentSettings(settings) {
     return getAgentSettings();
 }
 
+function defaultGoogleCalSettings() {
+    return {
+        enabled: Boolean(config.googleCalClientId && config.googleCalClientSecret),
+        clientId: config.googleCalClientId || '',
+        clientSecret: config.googleCalClientSecret || '',
+    };
+}
+
+function getGoogleCalSettings() {
+    const def = defaultGoogleCalSettings();
+    const raw = getSetting('google_cal_settings');
+    if (!raw) return def;
+    try {
+        const p = JSON.parse(raw);
+        return {
+            enabled: Boolean(p.enabled),
+            clientId: String(p.clientId || '').trim() || def.clientId,
+            clientSecret: String(p.clientSecret || '').trim() || def.clientSecret,
+        };
+    } catch {
+        return def;
+    }
+}
+
+function saveGoogleCalSettings(settings) {
+    setSetting('google_cal_settings', JSON.stringify(settings));
+    return getGoogleCalSettings();
+}
+
 function createPaymentOrder(order) {
     const now = Date.now();
     db.prepare(`
@@ -1204,14 +1273,16 @@ function getActivityLogStats() {
 }
 
 module.exports = {
-    init, addAppointment, listActive, getById, cancel, cancelAllForChat, updateAppointment, dueReminders, updateReminder, markPast,
+    init, addAppointment, listActive, getById, cancel, cancelAllForChat, updateAppointment, setAppointmentGoogleEventId, dueReminders, updateReminder, markPast,
     addChatMessage, getChatHistory, clearChatHistory,
+    setContactGoogleCalendar, getContactGoogleCalendar, countGoogleCalendarConnected,
     getOwner, setOwner, upsertContact, getContact, getContactByJidOrPhone, getContactByCalendarToken, ensureCalendarToken, hasUsedFreeTrial, checkSubscriptionStatus, checkAppointmentQuota, computeExpiryMs, formatDurationAr, formatDurationEn, isSubscribed, getContacts, deleteContact, clearContacts, getAppointmentSummary, listByChat,
     getSetting, setSetting, deleteSetting,
     defaultPlan, getPlan, savePlan,
     listSubscriptionPlans, getSubscriptionPlan, createSubscriptionPlan, updateSubscriptionPlan, deleteSubscriptionPlan, defaultSeedPlans,
     getSenderSettings, saveSenderSettings,
     getAgentSettings, saveAgentSettings, VALID_GEMINI_MODELS,
+    getGoogleCalSettings, saveGoogleCalSettings,
     getStreamPaySettings, saveStreamPaySettings,
     createPaymentOrder, getPaymentOrder, getPaymentOrderByLinkId, getPaymentOrderByInvoiceId,
     markPaymentOrderPaid, markPaymentOrderFailed, listPaymentOrders,

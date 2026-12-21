@@ -3,6 +3,7 @@ const dates = require('./dates');
 const queries = require('./queries');
 const reminders = require('./reminders');
 const calendar = require('./calendar');
+const gcal = require('./gcal');
 
 const FALLBACK_MODELS = [
     'gemini-3.5-flash-lite',
@@ -89,7 +90,7 @@ function buildSystemInstruction(subscriberName, senderName, customInstructions, 
         '4. عند السؤال عن المواعيد (مثل: وش عندي اليوم / بكرة / هذا الأسبوع / الشهر الجاي) استدعِ list_appointments أولًا ولا تخمّن أبدًا.',
         '5. عند طلب تعديل أو تأجيل أو حذف موعد بالاسم أو الوصف، استدعِ list_appointments أولًا لمعرفة رقم الموعد (id) الدقيق ثم نفّذ update_appointment أو delete_appointment.',
         '6. إذا طلب المشترك ربط جدول مواعيده مع تقويم الجوال (آيفون، أندرويد، Google Calendar، Outlook، أو أي جهاز) أرسل له الروابط الفعلية الكاملة المذكورة أعلاه (التي تبدأ بـ https://) مباشرة بدون أي أقواس أو متغيرات مثل {connect_url} أبدًا، وأكّد له أن هذا التقويم خاص به وحده ولا يتداخل مع أي مشترك آخر ويتحدث تلقائيًا مع كل موعد جديد.',
-        '7. عند تأكيد تسجيل أو تعديل موعد، اذكر رقم الموعد والعنوان والتاريخ الميلادي والهجري ووضّح أنه تم جدولة تذكيرين تلقائيين (يوم قبل الموعد وصباح يومه).',
+        '7. عند تأكيد تسجيل أو تعديل موعد، اذكر رقم الموعد والعنوان والتاريخ الميلادي والهجري ووضّح أنه تم جدولة تذكيرين تلقائيين (يوم قبل الموعد وصباح يومه). إذا أعادت الأداة google_calendar_synced=true فبشّر المشترك أنه تمت المزامنة الفورية مع تقويمه في Google خلال ثانية، وإذا لم يكن مرتبطًا بعد فأضف له رابط quick_add_google_url ليضيفه لتقويم جواله بضغطة واحدة إن رغب.',
         '8. إذا أرسل المستخدم رسالة صوتية أو صورة أو PDF غير مرتبطة بموعد (أو سأل عن محتواها)، افهم محتواها وأجب عليه بذكاء ولطف ثم اعرض تسجيل أي موعد متعلق بها إن رغب.',
         '9. أجب دائمًا بأسلوب ودود ومختصر ومنسّق مناسب لواتساب (استخدم نجمة واحدة *للنص العريض* في واتساب وليس نجمتين **)، وبنفس لغة المستخدم (العربية افتراضيًا). لا تُخرج JSON خام ولا متغيرات بين أقواس معقوفة للمستخدم أبدًا.',
         '10. جميع التواريخ في استدعاءات الأدوات يجب أن تكون بصيغة ISO-8601 بتوقيت الرياض مثل: 2026-12-22T17:00:00+03:00.',
@@ -187,7 +188,7 @@ const TOOL_DECLARATIONS = [
     },
 ];
 
-function executeTool(jid, name, args = {}) {
+async function executeTool(jid, name, args = {}) {
     if (name === 'list_appointments') {
         const includePast = Boolean(args.include_past);
         let rows = includePast ? db.listByChat(jid) : db.listActive(jid);
@@ -237,6 +238,10 @@ function executeTool(jid, name, args = {}) {
         const now = Date.now();
         const next = slots.find((s) => s.at.getTime() > now) || null;
         const id = db.addAppointment(jid, title, eventAt.getTime(), next ? next.stage : 2, next ? next.at.getTime() : null);
+        const createdAppt = db.getById(id);
+        const syncRes = await gcal.syncCreateEvent(jid, createdAppt);
+        let brandName = 'مواعيد';
+        try { brandName = db.getSenderSettings().senderName || brandName; } catch {}
         return {
             ok: true,
             id,
@@ -246,6 +251,8 @@ function executeTool(jid, name, args = {}) {
             reminders_scheduled: next ? 'تذكير يوم قبل الموعد وصباح يومه' : 'الموعد قريب جدًا (أقل من وقت التذكير التلقائي)',
             tier: subStatus.tier,
             days_left: subStatus.daysLeft,
+            google_calendar_synced: Boolean(syncRes && syncRes.synced),
+            quick_add_google_url: syncRes && syncRes.synced ? '' : calendar.buildGoogleEventUrl(createdAppt, brandName),
         };
     }
 
@@ -276,19 +283,25 @@ function executeTool(jid, name, args = {}) {
             nextReminderAtMs,
         });
         if (!updated) return { ok: false, error: 'تعذر تحديث الموعد' };
+        const syncRes = await gcal.syncUpdateEvent(jid, updated);
         return {
             ok: true,
             id: Number(updated.id),
             title: updated.title,
             gregorian: dates.formatDateTime(new Date(updated.event_at)),
             hijri: dates.formatHijri(new Date(updated.event_at)) || '',
+            google_calendar_synced: Boolean(syncRes && syncRes.synced),
         };
     }
 
     if (name === 'delete_appointment') {
         const id = parseInt(args.id, 10);
         if (!Number.isFinite(id)) return { ok: false, error: 'رقم الموعد غير صحيح' };
+        const existing = db.getById(id);
         const ok = db.cancel(id, jid);
+        if (ok && existing && existing.google_event_id) {
+            await gcal.syncDeleteEvent(jid, existing.google_event_id);
+        }
         return ok
             ? { ok: true, id, message: 'تم إلغاء الموعد وإيقاف تذكيراته' }
             : { ok: false, id, error: `لم يتم العثور على موعد نشط بالرقم ${id}` };
@@ -549,7 +562,7 @@ async function runAgent({ jid, subscriberName = '', text = '', media = null }) {
             const fnArgs = callPart.functionCall.args || {};
             let result;
             try {
-                result = executeTool(jid, fnName, fnArgs);
+                result = await executeTool(jid, fnName, fnArgs);
             } catch (err) {
                 result = { ok: false, error: err && err.message ? err.message : 'خطأ أثناء تنفيذ الأداة' };
             }

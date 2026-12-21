@@ -26,6 +26,8 @@ const config = {
     streamPayWebhookSecret: (process.env.STREAMPAY_WEBHOOK_SECRET || '').trim(),
     streamPayBranchId: (process.env.STREAMPAY_BRANCH_ID || '').trim(),
     streamPayCurrency: (process.env.STREAMPAY_CURRENCY || 'SAR').trim().toUpperCase() || 'SAR',
+    googleCalClientId: (process.env.GOOGLE_CAL_CLIENT_ID || '').trim(),
+    googleCalClientSecret: (process.env.GOOGLE_CAL_CLIENT_SECRET || '').trim(),
 };
 
 module.exports = { config };
