@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>لوحة المشرف — مواعيد</title>
-    <link rel="stylesheet" href="/style.css">
-    <script src="/i18n.js"></script>
+    <link rel="stylesheet" href="/style.css?v=20261221">
+    <script src="/i18n.js?v=20261221"></script>
 </head>
 <body>
     <header class="topbar">
@@ -246,129 +246,189 @@
             <div class="wa-header">
                 <div>
                     <h2 data-i18n="spTitle">بوابة الدفع الإلكتروني (StreamPay)</h2>
-                    <div class="muted" data-i18n="spSub">اربط حسابك في streampay.sa لتفعيل الدفع الإلكتروني بعد تأكيد رقم الجوال عبر واتساب. فعّل وسائل الدفع (مدى، Apple Pay، فيزا، ماستركارد) من لوحة StreamPay ← «طرق الدفع».</div>
+                    <div class="muted" data-i18n="spSub">ربط حسابك في streampay.sa لتحصيل قيمة الاشتراك تلقائيًا بعد تأكيد رقم العميل عبر واتساب.</div>
                 </div>
                 <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
                     <span class="badge past" id="spStatusBadge" data-i18n="spStatusDisabled">غير مفعّلة</span>
-                    <span class="badge past" id="spModeBadge" data-i18n="spStatusSandbox">وضع تجريبي (Sandbox)</span>
+                    <span class="badge past" id="spModeBadge" data-i18n="spStatusSandbox">وضع تجريبي</span>
                 </div>
-            </div>
-
-            <div class="webhook-url-box">
-                <div>
-                    <div style="font-size:12.5px; font-weight:700; margin-bottom:4px;" data-i18n="spWebhookUrlTitle">رابط Webhook لإضافته في StreamPay ← الإعدادات ← Webhooks:</div>
-                    <code id="spWebhookUrlDisplay">http://localhost:3900/api/webhooks/streampay</code>
-                    <div class="muted" style="font-size:12px; margin-top:4px;" data-i18n="spWebhookEventsHint">الأحداث المقترح تفعيلها: PAYMENT_SUCCEEDED, PAYMENT_FAILED, PAYMENT_LINK_PAY_ATTEMPT_FAILED, INVOICE_COMPLETED</div>
-                </div>
-                <button type="button" class="btn btn-sm btn-outline" id="copySpWebhookBtn" data-i18n="spCopyWebhookBtn">نسخ رابط Webhook</button>
             </div>
 
             <form id="streamPayForm">
-                <div class="form-grid">
-                    <div>
-                        <label for="spEnabled" data-i18n="spEnableLabel">حالة بوابة الدفع</label>
-                        <select id="spEnabled">
-                            <option value="false" data-i18n="spEnableOff">معطّلة (الاشتراك بدون دفع إلكتروني)</option>
-                            <option value="true" data-i18n="spEnableOn">مفعّلة (الدفع عبر StreamPay)</option>
-                        </select>
+                <!-- القسم 1: التشغيل وبيئة العمل -->
+                <div class="sp-section">
+                    <div class="sp-section-head">
+                        <span class="sp-step-num">1</span>
+                        <div>
+                            <div class="sp-section-title" data-i18n="spSec1Title">التشغيل وبيئة العمل</div>
+                            <div class="sp-section-sub" data-i18n="spSec1Sub">فعّل البوابة واختر نفس البيئة النشطة في حسابك على StreamPay (تجريبي أو مباشر).</div>
+                        </div>
                     </div>
-                    <div>
-                        <label for="spMode" data-i18n="spModeLabel">بيئة العمل (من لوحة StreamPay)</label>
-                        <select id="spMode">
-                            <option value="sandbox" data-i18n="spModeSandbox">تجريبي (Sandbox)</option>
-                            <option value="live" data-i18n="spModeLive">مباشر (Live / Production)</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label for="spCurrency" data-i18n="spCurrencyLabel">العملة</label>
-                        <select id="spCurrency">
-                            <option value="SAR">SAR</option>
-                            <option value="AED">AED</option>
-                            <option value="KWD">KWD</option>
-                            <option value="BHD">BHD</option>
-                            <option value="OMR">OMR</option>
-                            <option value="QAR">QAR</option>
-                            <option value="USD">USD</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label for="spBillingType" data-i18n="spBillingTypeLabel">نوع الفوترة في StreamPay</label>
-                        <select id="spBillingType">
-                            <option value="ONE_OFF" data-i18n="spBillingOneOff">دفعة واحدة (ONE_OFF)</option>
-                            <option value="RECURRING" data-i18n="spBillingRecurring">اشتراك شهري متكرر (RECURRING)</option>
-                        </select>
+                    <div class="sp-grid-2">
+                        <div>
+                            <label for="spEnabled" data-i18n="spEnableLabel">حالة بوابة الدفع</label>
+                            <select id="spEnabled">
+                                <option value="false" data-i18n="spEnableOff">معطّلة (الاشتراك بدون دفع إلكتروني)</option>
+                                <option value="true" data-i18n="spEnableOn">مفعّلة (الدفع عبر StreamPay)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="spMode" data-i18n="spModeLabel">بيئة العمل</label>
+                            <select id="spMode">
+                                <option value="sandbox" data-i18n="spModeSandbox">تجريبي (Sandbox)</option>
+                                <option value="live" data-i18n="spModeLive">مباشر (Live)</option>
+                            </select>
+                        </div>
                     </div>
                 </div>
 
-                <div class="form-grid">
-                    <div>
-                        <label for="spApiKey" data-i18n="spApiKeyLabel">مفتاح API (API Key)</label>
-                        <input type="text" id="spApiKey" dir="ltr" placeholder="sp_live_... / api-key" autocomplete="off">
+                <!-- القسم 2: مفاتيح API -->
+                <div class="sp-section">
+                    <div class="sp-section-head">
+                        <span class="sp-step-num">2</span>
+                        <div>
+                            <div class="sp-section-title" data-i18n="spSec2Title">مفاتيح الربط (API)</div>
+                            <div class="sp-section-sub" data-i18n="spSec2Sub">من لوحة StreamPay ← الإعدادات ← مفاتيح API ← إنشاء مفتاح API جديد.</div>
+                        </div>
                     </div>
-                    <div>
-                        <label for="spApiSecret" data-i18n="spApiSecretLabel">المفتاح السري (API Secret)</label>
-                        <input type="password" id="spApiSecret" dir="ltr" placeholder="••••••••••••••••" autocomplete="new-password">
-                        <div class="secret-hint" id="spApiSecretHint"></div>
+                    <div class="sp-grid-2">
+                        <div>
+                            <label for="spApiKey" data-i18n="spApiKeyLabel">مفتاح API</label>
+                            <input type="text" id="spApiKey" dir="ltr" placeholder="sp_... / api-key" autocomplete="off">
+                        </div>
+                        <div>
+                            <label for="spApiSecret" data-i18n="spApiSecretLabel">المفتاح السري (API Secret)</label>
+                            <input type="password" id="spApiSecret" dir="ltr" placeholder="••••••••••••••••" autocomplete="new-password">
+                            <div class="secret-hint" id="spApiSecretHint"></div>
+                        </div>
                     </div>
                 </div>
 
-                <div class="form-grid">
+                <!-- القسم 3: ربط الإشعارات التلقائية (Webhooks) -->
+                <div class="sp-section">
+                    <div class="sp-section-head">
+                        <span class="sp-step-num">3</span>
+                        <div>
+                            <div class="sp-section-title" data-i18n="spSec3Title">ربط الإشعارات التلقائية (Webhooks)</div>
+                            <div class="sp-section-sub" data-i18n="spSec3Sub">من لوحة StreamPay ← الإعدادات ← Webhooks أضف الرابط أدناه ثم الصق المفتاح السري هنا.</div>
+                        </div>
+                    </div>
+
+                    <div class="webhook-url-box">
+                        <div>
+                            <div style="font-size:12px; color:var(--muted); margin-bottom:4px;" data-i18n="spWebhookUrlTitle">رابط Webhook المطلوب إضافته في StreamPay:</div>
+                            <code id="spWebhookUrlDisplay">http://localhost:3900/api/webhooks/streampay</code>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline" id="copySpWebhookBtn" data-i18n="spCopyWebhookBtn">نسخ الرابط</button>
+                    </div>
+
+                    <div style="margin-bottom:12px;">
+                        <span class="muted" style="font-size:12px;" data-i18n="spWebhookEventsHint">الأحداث المطلوب تفعيلها:</span>
+                        <div class="sp-events-list">
+                            <span class="sp-event-chip">PAYMENT_SUCCEEDED</span>
+                            <span class="sp-event-chip">PAYMENT_FAILED</span>
+                            <span class="sp-event-chip">PAYMENT_LINK_PAY_ATTEMPT_FAILED</span>
+                            <span class="sp-event-chip">INVOICE_COMPLETED</span>
+                        </div>
+                    </div>
+
                     <div>
-                        <label for="spWebhookSecret" data-i18n="spWebhookSecretLabel">مفتاح توقيع Webhook السري (Webhook Secret)</label>
+                        <label for="spWebhookSecret" data-i18n="spWebhookSecretLabel">مفتاح توقيع Webhook السري</label>
                         <input type="password" id="spWebhookSecret" dir="ltr" placeholder="whsec_..." autocomplete="new-password">
                         <div class="secret-hint" id="spWebhookSecretHint"></div>
                     </div>
-                    <div>
-                        <label for="spPublicBaseUrl" data-i18n="spPublicUrlLabel">رابط الموقع العام (للتحويل بعد الدفع وWebhook)</label>
-                        <input type="url" id="spPublicBaseUrl" dir="ltr" placeholder="https://mawaid.example.com">
-                    </div>
                 </div>
 
-                <div class="form-grid">
-                    <div>
-                        <label for="spBaseUrl" data-i18n="spBaseUrlLabel">رابط StreamPay API Base URL</label>
-                        <input type="url" id="spBaseUrl" dir="ltr" placeholder="https://stream-app-service.streampay.sa/api/v2">
+                <!-- القسم 4: طرق الدفع المعروضة -->
+                <div class="sp-section">
+                    <div class="sp-section-head">
+                        <span class="sp-step-num">4</span>
+                        <div>
+                            <div class="sp-section-title" data-i18n="spSec4Title">طرق الدفع المعروضة للعملاء</div>
+                            <div class="sp-section-sub" data-i18n="spSec4Sub">اختر الشعارات الظاهرة في صفحة الاشتراك (تُفعَّل الوسائل فعليًا من لوحة StreamPay ← طرق الدفع).</div>
+                        </div>
                     </div>
-                    <div>
-                        <label for="spBranchId" data-i18n="spBranchIdLabel">معرّف الفرع (Branch ID — اختياري)</label>
-                        <input type="text" id="spBranchId" dir="ltr" placeholder="x-branch-id (optional)">
-                    </div>
-                    <div>
-                        <label for="spProductId" data-i18n="spProductIdLabel">معرّف المنتج في StreamPay (اختياري)</label>
-                        <input type="text" id="spProductId" dir="ltr" placeholder="product uuid (optional)">
-                        <div class="secret-hint" data-i18n="spProductIdHint">اتركه فارغًا لينشئ النظام المنتج تلقائيًا بنفس السعر النهائي بعد الخصومات.</div>
-                    </div>
-                </div>
-
-                <div style="margin-top:12px;">
-                    <label data-i18n="spMethodsLabel">شعارات طرق الدفع المعروضة للعملاء في صفحة الاشتراك (تُفعّل فعليًا من StreamPay ← طرق الدفع)</label>
                     <div class="methods-grid" id="spMethodsGrid">
-                        <label><input type="checkbox" value="MADA" checked> مدى (mada)</label>
-                        <label><input type="checkbox" value="APPLE_PAY" checked> Apple Pay</label>
-                        <label><input type="checkbox" value="VISA" checked> Visa</label>
-                        <label><input type="checkbox" value="MASTERCARD" checked> Mastercard</label>
-                        <label><input type="checkbox" value="SAMSUNG_PAY" checked> Samsung Pay</label>
-                        <label><input type="checkbox" value="STC_PAY"> STC Pay</label>
-                        <label><input type="checkbox" value="AMEX"> AMEX</label>
+                        <label class="sp-method-pill"><input type="checkbox" value="MADA" checked> مدى (mada)</label>
+                        <label class="sp-method-pill"><input type="checkbox" value="APPLE_PAY" checked> Apple Pay</label>
+                        <label class="sp-method-pill"><input type="checkbox" value="VISA" checked> Visa</label>
+                        <label class="sp-method-pill"><input type="checkbox" value="MASTERCARD" checked> Mastercard</label>
+                        <label class="sp-method-pill"><input type="checkbox" value="SAMSUNG_PAY" checked> Samsung Pay</label>
+                        <label class="sp-method-pill"><input type="checkbox" value="STC_PAY"> STC Pay</label>
+                        <label class="sp-method-pill"><input type="checkbox" value="AMEX"> AMEX</label>
                     </div>
                 </div>
 
-                <label class="checkbox-row" style="margin-top:12px;">
-                    <input type="checkbox" id="spVatExempt">
-                    <span data-i18n="spVatExemptLabel">السعر معفى من ضريبة القيمة المضافة (is_price_exempt_from_vat)</span>
-                </label>
+                <!-- إعدادات متقدمة قابلة للطي -->
+                <details class="sp-advanced">
+                    <summary data-i18n="spSecAdvTitle">إعدادات متقدمة (اختيارية — مضبوطة تلقائيًا)</summary>
+                    <div class="sp-advanced-body">
+                        <div class="sp-grid-2">
+                            <div>
+                                <label for="spCurrency" data-i18n="spCurrencyLabel">العملة</label>
+                                <select id="spCurrency">
+                                    <option value="SAR">SAR — ريال سعودي</option>
+                                    <option value="AED">AED</option>
+                                    <option value="KWD">KWD</option>
+                                    <option value="BHD">BHD</option>
+                                    <option value="OMR">OMR</option>
+                                    <option value="QAR">QAR</option>
+                                    <option value="USD">USD</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="spBillingType" data-i18n="spBillingTypeLabel">نوع الفوترة</label>
+                                <select id="spBillingType">
+                                    <option value="ONE_OFF" data-i18n="spBillingOneOff">دفعة واحدة (ONE_OFF)</option>
+                                    <option value="RECURRING" data-i18n="spBillingRecurring">اشتراك شهري متكرر (RECURRING)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="sp-grid-2">
+                            <div>
+                                <label for="spPublicBaseUrl" data-i18n="spPublicUrlLabel">رابط الموقع العام (اختياري)</label>
+                                <input type="url" id="spPublicBaseUrl" dir="ltr" placeholder="https://arm.aaam.sa">
+                                <div class="secret-hint" data-i18n="spPublicUrlHint">يُستخدم لرابط عودة العميل بعد الدفع — يُكتشف تلقائيًا إذا تُرك فارغًا.</div>
+                            </div>
+                            <div>
+                                <label for="spBranchId" data-i18n="spBranchIdLabel">معرّف الفرع (اختياري)</label>
+                                <input type="text" id="spBranchId" dir="ltr" placeholder="x-branch-id">
+                            </div>
+                        </div>
+
+                        <div class="sp-grid-2">
+                            <div>
+                                <label for="spBaseUrl" data-i18n="spBaseUrlLabel">رابط خادم StreamPay API</label>
+                                <input type="url" id="spBaseUrl" dir="ltr" placeholder="https://stream-app-service.streampay.sa/api/v2">
+                            </div>
+                            <div>
+                                <label for="spProductId" data-i18n="spProductIdLabel">معرّف المنتج في StreamPay (اختياري)</label>
+                                <input type="text" id="spProductId" dir="ltr" placeholder="product uuid">
+                                <div class="secret-hint" data-i18n="spProductIdHint">اتركه فارغًا لينشئ النظام المنتج تلقائيًا بالسعر النهائي بعد الخصومات.</div>
+                            </div>
+                        </div>
+
+                        <label class="checkbox-row" style="margin-top:4px;">
+                            <input type="checkbox" id="spVatExempt">
+                            <span data-i18n="spVatExemptLabel">السعر معفى من ضريبة القيمة المضافة</span>
+                        </label>
+                    </div>
+                </details>
 
                 <div class="error-box" id="spError" style="display:none; margin-top:12px;"></div>
                 <div class="success-box" id="spSuccess" style="display:none; margin-top:12px;"></div>
 
                 <div class="wa-actions" style="margin-top:16px;">
-                    <button type="submit" class="btn btn-sm" id="spSaveBtn" data-i18n="spSaveBtn">حفظ إعدادات StreamPay</button>
-                    <button type="button" class="btn btn-sm btn-outline" id="spTestBtn" data-i18n="spTestBtn">اختبار الاتصال بـ StreamPay</button>
+                    <button type="submit" class="btn btn-sm" id="spSaveBtn" data-i18n="spSaveBtn">حفظ الإعدادات</button>
+                    <button type="button" class="btn btn-sm btn-outline" id="spTestBtn" data-i18n="spTestBtn">اختبار الاتصال</button>
                 </div>
             </form>
 
-            <h3 style="margin:24px 0 10px; font-size:15.5px;" data-i18n="spOrdersTitle">أحدث طلبات الدفع (StreamPay)</h3>
-            <div id="spOrdersWrap" style="overflow-x:auto;"></div>
+            <div class="sp-orders-divider">
+                <h3 style="margin:0 0 12px; font-size:15.5px;" data-i18n="spOrdersTitle">أحدث طلبات الدفع</h3>
+                <div id="spOrdersWrap" style="overflow-x:auto;"></div>
+            </div>
         </div>
 
         <!-- بطاقة الأرقام المسجلة -->

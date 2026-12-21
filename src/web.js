@@ -353,7 +353,14 @@ function createServer() {
             req.rawBody = buf;
         },
     }));
-    app.use(express.static(PUBLIC_DIR));
+    app.use(express.static(PUBLIC_DIR, {
+        etag: true,
+        setHeaders: (res, filePath) => {
+            if (/\.(html|js|css)$/i.test(filePath)) {
+                res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+            }
+        },
+    }));
 
     app.get('/api/public-info', (req, res) => {
         const wa = bot.getStatus();
