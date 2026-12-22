@@ -1061,7 +1061,7 @@
 
         /* ===== نظام التبويبات للوحة التحكم ===== */
         function setDashTab(tabName) {
-            const valid = ['subscribers', 'plans', 'whatsapp', 'agent', 'streampay', 'calendar'];
+            const valid = ['subscribers', 'plans', 'whatsapp', 'agent', 'streampay', 'calendar', 'updates', 'backups'];
             const target = valid.includes(tabName) ? tabName : 'subscribers';
             for (const btn of document.querySelectorAll('.dash-tab')) {
                 const isAct = btn.getAttribute('data-dash-tab') === target;
@@ -2575,7 +2575,7 @@
                 if (errBox) { errBox.textContent = bErr; errBox.style.display = 'block'; }
             }
             if (tab || bMsg || bErr) {
-                try { window.history.replaceState({}, '', '/dashboard'); } catch {}
+                try { window.history.replaceState({}, '', '/dashboard' + (tab ? '#tab-' + tab : '')); } catch {}
             }
         })();
 
