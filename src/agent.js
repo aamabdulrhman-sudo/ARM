@@ -4,6 +4,7 @@ const queries = require('./queries');
 const reminders = require('./reminders');
 const calendar = require('./calendar');
 const gcal = require('./gcal');
+const messenger = require('./messenger');
 
 const FALLBACK_MODELS = [
     'gemini-3.5-flash-lite',
@@ -69,8 +70,11 @@ function formatRiyadhNow() {
     return { now, gregDate, timeStr, weekdayAr, hijri };
 }
 
-function buildSystemInstruction(subscriberName, senderName, customInstructions, calUrls = null) {
+function buildSystemInstruction(subscriberName, senderName, customInstructions, calUrls = null, linkedContacts = []) {
     const t = formatRiyadhNow();
+    const linkedSummary = Array.isArray(linkedContacts) && linkedContacts.length
+        ? linkedContacts.slice(0, 20).map((c) => `${c.contact_name} (+${c.contact_phone})`).join('، ')
+        : '';
     const lines = [
         `أنت الوكيل الذكي لمنصة «${senderName || 'مواعيد'}» لإدارة المواعيد والتذكيرات عبر واتساب.`,
         `الوقت والتاريخ الحالي (توقيت الرياض UTC+3): ${t.weekdayAr}، ${t.gregDate} الساعة ${t.timeStr}${t.hijri ? ` (الموافق هجريًا: ${t.hijri})` : ''}.`,
@@ -78,22 +82,30 @@ function buildSystemInstruction(subscriberName, senderName, customInstructions, 
         calUrls ? `رابط صفحة ربط التقويم الخاص بهذا المشترك وحده (أفضل خيار لآيفون وأندرويد وهونر وGoogle وOutlook): ${calUrls.connectUrl}` : null,
         calUrls ? `رابط تنزيل ملف التقويم المباشر (.ics) المتوافق مع هونر وأندرويد وجميع التقويمات: ${calUrls.downloadUrl}` : null,
         calUrls ? `رابط الاشتراك التلقائي (.ics): ${calUrls.icsUrl}` : null,
+        linkedSummary ? `الأرقام والأشخاص المرتبطون حاليًا بهذا المشترك لمشاركة المواعيد: ${linkedSummary}.` : 'لا توجد أرقام مرتبطة محفوظة لهذا المشترك بعد.',
         '',
         'قدراتك ومسؤولياتك:',
         '1. تفهم الرسائل النصية (العربية العامية والفصحى والإنجليزية)، والرسائل الصوتية، والصور (تذاكر، بطاقات مواعيد، تقاويم، لقطات شاشة)، وملفات PDF.',
-        '2. لديك أدوات حقيقية لإدارة مواعيد هذا المشترك فقط: عرض المواعيد (list_appointments)، إضافة موعد (create_appointment)، تعديل/تأجيل موعد (update_appointment)، حذف موعد (delete_appointment)، واستخراج رابط تقويمه الخاص لربطه بجواله أو جهازه (get_calendar_link).',
+        '2. لديك أدوات حقيقية لإدارة مواعيد هذا المشترك وأرقامه المرتبطة: عرض المواعيد (list_appointments)، إضافة موعد (create_appointment)، تعديل/تأجيل موعد (update_appointment)، حذف موعد (delete_appointment)، استخراج رابط التقويم (get_calendar_link)، ربط/حفظ رقم شخص آخر (link_contact)، عرض الأرقام المرتبطة (list_linked_contacts)، حذف رقم مرتبط (remove_linked_contact)، ومشاركة موعد مع شخص عبر واتساب (share_appointment).',
         '3. عند طلب إضافة موعد من نص أو رسالة صوتية أو صورة أو PDF:',
         '   - إذا كان التاريخ واضحًا استدعِ create_appointment مباشرة. إذا لم يُذكر وقت محدد فاجعل الوقت الافتراضي 09:00 صباحًا بتوقيت الرياض.',
         '   - إذا احتوى الصوت أو الصورة أو PDF على أكثر من موعد، استدعِ create_appointment لكل موعد منها.',
         '   - إذا غاب التاريخ أو كان غامضًا، اسأل المستخدم بلطف متى يريد تسجيله (وتذكّر العنوان في المحادثة).',
         '   - إذا أعادت الأداة subscription_expired=true (انتهت مدة الباقة أو فترة التجربة)، أخبر المشترك بلطف وتشجيع أن مدة اشتراكه انتهت، وأرسل له رابط التجديد/الاشتراك الفعلي ليكمل الاستفادة بدون انقطاع.',
-        '4. عند السؤال عن المواعيد (مثل: وش عندي اليوم / بكرة / هذا الأسبوع / الشهر الجاي) استدعِ list_appointments أولًا ولا تخمّن أبدًا.',
-        '5. عند طلب تعديل أو تأجيل أو حذف موعد بالاسم أو الوصف، استدعِ list_appointments أولًا لمعرفة رقم الموعد (id) الدقيق ثم نفّذ update_appointment أو delete_appointment.',
-        '6. إذا طلب المشترك ربط جدول مواعيده مع تقويم الجوال (آيفون، أندرويد، Google Calendar، Outlook، أو أي جهاز) أرسل له الروابط الفعلية الكاملة المذكورة أعلاه (التي تبدأ بـ https://) مباشرة بدون أي أقواس أو متغيرات مثل {connect_url} أبدًا، وأكّد له أن هذا التقويم خاص به وحده ولا يتداخل مع أي مشترك آخر ويتحدث تلقائيًا مع كل موعد جديد.',
-        '7. عند تأكيد تسجيل أو تعديل موعد، اذكر رقم الموعد والعنوان والتاريخ الميلادي والهجري ووضّح أنه تم جدولة تذكيرين تلقائيين (يوم قبل الموعد وصباح يومه). إذا أعادت الأداة google_calendar_synced=true فبشّر المشترك أنه تمت المزامنة الفورية مع تقويمه في Google خلال ثانية، وإذا لم يكن مرتبطًا بعد فأضف له رابط quick_add_google_url ليضيفه لتقويم جواله بضغطة واحدة إن رغب.',
-        '8. إذا أرسل المستخدم رسالة صوتية أو صورة أو PDF غير مرتبطة بموعد (أو سأل عن محتواها)، افهم محتواها وأجب عليه بذكاء ولطف ثم اعرض تسجيل أي موعد متعلق بها إن رغب.',
-        '9. أجب دائمًا بأسلوب ودود ومختصر ومنسّق مناسب لواتساب (استخدم نجمة واحدة *للنص العريض* في واتساب وليس نجمتين **)، وبنفس لغة المستخدم (العربية افتراضيًا). لا تُخرج JSON خام ولا متغيرات بين أقواس معقوفة للمستخدم أبدًا.',
-        '10. جميع التواريخ في استدعاءات الأدوات يجب أن تكون بصيغة ISO-8601 بتوقيت الرياض مثل: 2026-12-22T17:00:00+03:00.',
+        '4. ميزة ربط الأرقام ومشاركة المواعيد مع الآخرين (مهم جدًا):',
+        '   - عندما يسجّل المشترك موعدًا جديدًا يظهر فيه لقاء أو اجتماع أو مشوار مع شخص آخر (مثل: «لقاء عبدالله في قهوة س»، «اجتماع مع خالد»، «عشاء مع محمد»): بعد تأكيد تسجيل الموعد، استفسر منه بلطف في نفس الرد: هل يود أن ترسل تفاصيل الموعد وتشاركه مع ذلك الشخص على الواتساب؟',
+        '   - إذا كان ذلك الشخص محفوظًا مسبقًا في قائمة «الأرقام المرتبطة» أعلاه، اذكر ذلك مباشرة واسأله إن كان يريد إرساله له الآن (مثل: «رقم عبدالله محفوظ عندك، تبيني أرسل له الموعد على الواتساب؟»).',
+        '   - إذا لم يكن رقمه محفوظًا بعد، اسأله: «ودّك أرسل تفاصيل الموعد لـ [الاسم] على الواتساب؟ إذا إيه، عطني رقم جواله فقط وراح أرسله له وأحفظ رقمه عندك للمرات الجاية!»',
+        '   - إذا وافق المشترك وأعطاك رقم الجوال (أو أكد الإرسال لرقم محفوظ)، استدعِ share_appointment فورًا باستخدام رقم الموعد (appointment_id) واسم الشخص ورقم جواله (إن لم يكن محفوظًا).',
+        '   - لا تشارك أي موعد ولا ترسل لأي رقم خارجي إلا بعد طلب المشترك أو موافقته الصريحة.',
+        '   - إذا طلب المشترك ربط/حفظ رقم شخص (مثل: «اربط رقم عبدالله 055...» أو «احفظ رقم محمد ...») استدعِ link_contact مباشرة.',
+        '5. عند السؤال عن المواعيد (مثل: وش عندي اليوم / بكرة / هذا الأسبوع / الشهر الجاي) استدعِ list_appointments أولًا ولا تخمّن أبدًا.',
+        '6. عند طلب تعديل أو تأجيل أو حذف موعد بالاسم أو الوصف، استدعِ list_appointments أولًا لمعرفة رقم الموعد (id) الدقيق ثم نفّذ update_appointment أو delete_appointment.',
+        '7. إذا طلب المشترك ربط جدول مواعيده مع تقويم الجوال (آيفون، أندرويد، Google Calendar، Outlook، أو أي جهاز) أرسل له الروابط الفعلية الكاملة المذكورة أعلاه (التي تبدأ بـ https://) مباشرة بدون أي أقواس أو متغيرات مثل {connect_url} أبدًا، وأكّد له أن هذا التقويم خاص به وحده ولا يتداخل مع أي مشترك آخر ويتحدث تلقائيًا مع كل موعد جديد.',
+        '8. عند تأكيد تسجيل أو تعديل موعد، اذكر رقم الموعد والعنوان والتاريخ الميلادي والهجري ووضّح أنه تم جدولة تذكيرين تلقائيين (يوم قبل الموعد وصباح يومه). إذا أعادت الأداة google_calendar_synced=true فبشّر المشترك أنه تمت المزامنة الفورية مع تقويمه في Google خلال ثانية، وإذا لم يكن مرتبطًا بعد فأضف له رابط quick_add_google_url ليضيفه لتقويم جواله بضغطة واحدة إن رغب.',
+        '9. إذا أرسل المستخدم رسالة صوتية أو صورة أو PDF غير مرتبطة بموعد (أو سأل عن محتواها)، افهم محتواها وأجب عليه بذكاء ولطف ثم اعرض تسجيل أي موعد متعلق بها إن رغب.',
+        '10. أجب دائمًا بأسلوب ودود ومختصر ومنسّق مناسب لواتساب (استخدم نجمة واحدة *للنص العريض* في واتساب وليس نجمتين **)، وبنفس لغة المستخدم (العربية افتراضيًا). لا تُخرج JSON خام ولا متغيرات بين أقواس معقوفة للمستخدم أبدًا.',
+        '11. جميع التواريخ في استدعاءات الأدوات يجب أن تكون بصيغة ISO-8601 بتوقيت الرياض مثل: 2026-12-22T17:00:00+03:00.',
     ];
     if (customInstructions) {
         lines.push('', 'تعليمات إضافية من إدارة المنصة:', customInstructions);
@@ -182,6 +194,68 @@ const TOOL_DECLARATIONS = [
                 parameters: {
                     type: 'OBJECT',
                     properties: {},
+                },
+            },
+            {
+                name: 'link_contact',
+                description: 'ربط وحفظ رقم جوال شخص آخر (صديق، زميل، عميل، فرد عائلة) في قائمة الأرقام المرتبطة للمشترك لاستخدامه في مشاركة المواعيد عبر واتساب.',
+                parameters: {
+                    type: 'OBJECT',
+                    properties: {
+                        name: {
+                            type: 'STRING',
+                            description: 'اسم الشخص المراد حفظ رقمه (مثل: عبدالله، أخوي محمد، سارة).',
+                        },
+                        phone: {
+                            type: 'STRING',
+                            description: 'رقم الجوال (مثل 05XXXXXXXX أو 9665XXXXXXXX).',
+                        },
+                    },
+                    required: ['name', 'phone'],
+                },
+            },
+            {
+                name: 'list_linked_contacts',
+                description: 'عرض قائمة الأرقام والأشخاص المرتبطين بحساب المشترك لمشاركة المواعيد.',
+                parameters: {
+                    type: 'OBJECT',
+                    properties: {},
+                },
+            },
+            {
+                name: 'remove_linked_contact',
+                description: 'إزالة شخص/رقم من قائمة الأرقام المرتبطة للمشترك بالاسم أو الرقم.',
+                parameters: {
+                    type: 'OBJECT',
+                    properties: {
+                        query: {
+                            type: 'STRING',
+                            description: 'اسم الشخص أو رقم جواله المراد حذفه من الأرقام المرتبطة.',
+                        },
+                    },
+                    required: ['query'],
+                },
+            },
+            {
+                name: 'share_appointment',
+                description: 'مشاركة موعد نشط مع شخص آخر وإرسال تفاصيل الموعد له عبر واتساب (ويحفظ رقمه تلقائيًا في الأرقام المرتبطة للمشترك). استخدمها فقط بعد موافقة المشترك أو طلبه.',
+                parameters: {
+                    type: 'OBJECT',
+                    properties: {
+                        appointment_id: {
+                            type: 'INTEGER',
+                            description: 'رقم الموعد (id) المراد مشاركته.',
+                        },
+                        recipient_name: {
+                            type: 'STRING',
+                            description: 'اسم الشخص المستلم (مثل: عبدالله).',
+                        },
+                        recipient_phone: {
+                            type: 'STRING',
+                            description: 'رقم جوال المستلم (اختياري إذا كان محفوظًا مسبقًا في الأرقام المرتبطة بالاسم).',
+                        },
+                    },
+                    required: ['appointment_id', 'recipient_name'],
                 },
             },
         ],
@@ -284,6 +358,41 @@ async function executeTool(jid, name, args = {}) {
         });
         if (!updated) return { ok: false, error: 'تعذر تحديث الموعد' };
         const syncRes = await gcal.syncUpdateEvent(jid, updated);
+
+        // Notify and sync shared recipients on appointment update
+        const shares = db.getSharesByAppointment(id);
+        let notifiedShares = 0;
+        if (shares.length) {
+            const ownerContact = db.getContactByJidOrPhone(jid);
+            const ownerLabel = (ownerContact && ownerContact.name) || 'صديقك';
+            const updatedDt = dates.formatDateTime(new Date(updated.event_at));
+            const updatedHijri = dates.formatHijri(new Date(updated.event_at)) || '';
+            for (const sh of shares) {
+                if (sh.status === 'opted_out') continue;
+                try {
+                    if (sh.recipient_appointment_id) {
+                        const rSlots = reminders.reminderSlots(new Date(updated.event_at));
+                        const rNext = rSlots.find((s) => s.at.getTime() > Date.now()) || null;
+                        const rUpd = db.updateAppointment(sh.recipient_appointment_id, sh.recipient_jid, {
+                            title: `${updated.title} (مع ${ownerLabel})`,
+                            eventAtMs: updated.event_at,
+                            stage: rNext ? rNext.stage : 2,
+                            nextReminderAtMs: rNext ? rNext.at.getTime() : null,
+                        });
+                        if (rUpd) await gcal.syncUpdateEvent(sh.recipient_jid, rUpd).catch(() => {});
+                    }
+                    const note = [
+                        `🔄 *تحديث على موعد مشترك من ${ownerLabel}:*`,
+                        `📌 ${updated.title}`,
+                        `🗓 ${updatedDt}`,
+                        updatedHijri ? `🌙 ${updatedHijri}` : null,
+                    ].filter(Boolean).join('\n');
+                    await messenger.send(sh.recipient_jid, note, { allowNonSubscriber: true, reason: 'shared_appointment_update' });
+                    notifiedShares += 1;
+                } catch {}
+            }
+        }
+
         return {
             ok: true,
             id: Number(updated.id),
@@ -291,6 +400,7 @@ async function executeTool(jid, name, args = {}) {
             gregorian: dates.formatDateTime(new Date(updated.event_at)),
             hijri: dates.formatHijri(new Date(updated.event_at)) || '',
             google_calendar_synced: Boolean(syncRes && syncRes.synced),
+            notified_shared_recipients: notifiedShares,
         };
     }
 
@@ -302,8 +412,34 @@ async function executeTool(jid, name, args = {}) {
         if (ok && existing && existing.google_event_id) {
             await gcal.syncDeleteEvent(jid, existing.google_event_id);
         }
+        let notifiedShares = 0;
+        if (ok && existing) {
+            const shares = db.getSharesByAppointment(id);
+            if (shares.length) {
+                const ownerContact = db.getContactByJidOrPhone(jid);
+                const ownerLabel = (ownerContact && ownerContact.name) || 'صديقك';
+                for (const sh of shares) {
+                    if (sh.status === 'opted_out') continue;
+                    try {
+                        if (sh.recipient_appointment_id) {
+                            const rExisting = db.getById(sh.recipient_appointment_id);
+                            const rOk = db.cancel(sh.recipient_appointment_id, sh.recipient_jid);
+                            if (rOk && rExisting && rExisting.google_event_id) {
+                                await gcal.syncDeleteEvent(sh.recipient_jid, rExisting.google_event_id).catch(() => {});
+                            }
+                        }
+                        await messenger.send(
+                            sh.recipient_jid,
+                            `❌ قام *${ownerLabel}* بإلغاء الموعد المشترك:\n📌 ${existing.title}`,
+                            { allowNonSubscriber: true, reason: 'shared_appointment_cancel' },
+                        );
+                        notifiedShares += 1;
+                    } catch {}
+                }
+            }
+        }
         return ok
-            ? { ok: true, id, message: 'تم إلغاء الموعد وإيقاف تذكيراته' }
+            ? { ok: true, id, notified_shared_recipients: notifiedShares, message: 'تم إلغاء الموعد وإيقاف تذكيراته' }
             : { ok: false, id, error: `لم يتم العثور على موعد نشط بالرقم ${id}` };
     }
 
@@ -319,6 +455,220 @@ async function executeTool(jid, name, args = {}) {
             ics_url: urls.icsUrl,
             webcal_url: urls.webcalUrl,
             instructions: 'افتح connect_url لتنزيل ملف .ics المتوافق مع أندرويد وهونر وسامسونج وآيفون، أو لإضافة كل موعد بضغطة واحدة لتقويم Google، أو للاشتراك التلقائي.',
+        };
+    }
+
+    if (name === 'link_contact') {
+        const res = db.upsertLinkedContact(jid, args.name, args.phone);
+        if (!res.ok) return { ok: false, error: res.error };
+        return {
+            ok: true,
+            contact: {
+                id: Number(res.contact.id),
+                name: res.contact.contact_name,
+                phone: res.contact.contact_phone,
+            },
+            message: `تم ربط وحفظ رقم ${res.contact.contact_name} (+${res.contact.contact_phone}) بنجاح.`,
+        };
+    }
+
+    if (name === 'list_linked_contacts') {
+        const rows = db.listLinkedContacts(jid);
+        return {
+            ok: true,
+            count: rows.length,
+            contacts: rows.map((c) => ({
+                id: Number(c.id),
+                name: c.contact_name,
+                phone: c.contact_phone,
+            })),
+        };
+    }
+
+    if (name === 'remove_linked_contact') {
+        const res = db.deleteLinkedContact(jid, args.query);
+        if (!res.ok) {
+            return { ok: false, error: `لم يتم العثور على رقم مرتبط مطابق لـ "${args.query || ''}"` };
+        }
+        return {
+            ok: true,
+            removed: res.removed ? { name: res.removed.contact_name, phone: res.removed.contact_phone } : null,
+            message: 'تم حذف الرقم من قائمة الأرقام المرتبطة بنجاح.',
+        };
+    }
+
+    if (name === 'share_appointment') {
+        const subStatus = db.checkSubscriptionStatus(jid);
+        if (!subStatus.active) {
+            const baseUrl = calendar.getEffectiveBaseUrl();
+            return {
+                ok: false,
+                subscription_expired: true,
+                upgrade_url: `${baseUrl}/#subscribe`,
+                error: 'انتهت مدة اشتراكك — جدد اشتراكك لمشاركة المواعيد.',
+            };
+        }
+        const apptId = parseInt(args.appointment_id, 10);
+        if (!Number.isFinite(apptId)) {
+            return { ok: false, error: 'رقم الموعد غير صحيح' };
+        }
+        const appt = db.getById(apptId);
+        if (!appt || appt.chat_jid !== jid || appt.status !== 'active') {
+            return { ok: false, error: `لم يتم العثور على موعد نشط بالرقم ${apptId}` };
+        }
+
+        let recipientName = String(args.recipient_name || '').trim().slice(0, 80);
+        let rawPhone = String(args.recipient_phone || '').trim();
+        let savedContact = null;
+        if (!rawPhone && recipientName) {
+            savedContact = db.findLinkedContactByName(jid, recipientName);
+            if (savedContact) {
+                rawPhone = savedContact.contact_phone;
+                recipientName = savedContact.contact_name || recipientName;
+            }
+        }
+        if (!rawPhone) {
+            return {
+                ok: false,
+                need_phone: true,
+                error: `لم أجد رقم جوال محفوظ لـ «${recipientName || 'هذا الشخص'}». اطلب من المشترك رقم جواله (مثل 05XXXXXXXX) أولًا.`,
+            };
+        }
+
+        const phone = db.normalizePhone(rawPhone);
+        if (!/^\d{10,15}$/.test(phone)) {
+            return {
+                ok: false,
+                error: 'رقم الجوال غير صالح — يرجى إدخال رقم صحيح مثل 05XXXXXXXX أو 9665XXXXXXXX',
+            };
+        }
+        const recipientJid = `${phone}@c.us`;
+        if (recipientJid === jid) {
+            return { ok: false, error: 'لا يمكنك مشاركة الموعد مع رقمك الشخصي نفسه' };
+        }
+        if (db.isRecipientOptedOut(recipientJid)) {
+            return {
+                ok: false,
+                opted_out: true,
+                error: `الرقم +${phone} طلب مسبقًا عدم استلام رسائل المواعيد المشتركة احترامًا لخصوصيته.`,
+            };
+        }
+
+        // Anti-spam limits
+        if (db.countSharesForAppointment(apptId) >= 5) {
+            return { ok: false, error: 'تم الوصول للحد الأقصى للمشاركين في هذا الموعد (5 أشخاص).' };
+        }
+        const dayAgo = Date.now() - (24 * 60 * 60 * 1000);
+        if (db.countOwnerSharesSince(jid, dayAgo) >= 20) {
+            return { ok: false, error: 'وصلت للحد اليومي لمشاركة المواعيد (20 مشاركة خلال 24 ساعة). حاول غدًا.' };
+        }
+
+        // Save/link this contact automatically for future convenience
+        if (!recipientName) recipientName = phone;
+        db.upsertLinkedContact(jid, recipientName, phone);
+
+        const ownerContact = db.getContactByJidOrPhone(jid);
+        const ownerName = (ownerContact && ownerContact.name) || 'أحد أصدقائك';
+        let brandName = 'مواعيد';
+        try { brandName = db.getSenderSettings().senderName || brandName; } catch {}
+
+        const eventAt = new Date(appt.event_at);
+        const gregStr = dates.formatDateTime(eventAt);
+        const hijriStr = dates.formatHijri(eventAt) || '';
+        const quickAddUrl = calendar.buildGoogleEventUrl(appt, brandName);
+        const baseUrl = calendar.getEffectiveBaseUrl();
+
+        const recipientSub = db.checkSubscriptionStatus(recipientJid);
+        let recipientAppointmentId = null;
+        let outgoingMsg = '';
+
+        if (recipientSub.subscribed && recipientSub.active) {
+            const sharedTitle = `${appt.title} (مع ${ownerName})`.slice(0, 200);
+            const rSlots = reminders.reminderSlots(eventAt);
+            const rNext = rSlots.find((s) => s.at.getTime() > Date.now()) || null;
+            recipientAppointmentId = db.addAppointment(
+                recipientJid,
+                sharedTitle,
+                eventAt.getTime(),
+                rNext ? rNext.stage : 2,
+                rNext ? rNext.at.getTime() : null,
+            );
+            const rAppt = db.getById(recipientAppointmentId);
+            const rSync = await gcal.syncCreateEvent(recipientJid, rAppt).catch(() => null);
+            outgoingMsg = [
+                `👋 أهلًا ${recipientName}!`,
+                `شاركك *${ownerName}* موعدًا جديدًا وأضفته تلقائيًا إلى جدولك رقم ${recipientAppointmentId}:`,
+                '',
+                `📌 *${appt.title}*`,
+                `🗓 ${gregStr}`,
+                hijriStr ? `🌙 ${hijriStr}` : null,
+                '⏰ تم جدولة التذكيرات التلقائية لك (يوم قبل الموعد وصباح يومه).',
+                rSync && rSync.synced
+                    ? '⚡ تمت المزامنة الفورية مع تقويم Google الخاص بك.'
+                    : `📅 إضافة سريعة لتقويم Google:\n${quickAddUrl}`,
+            ].filter(Boolean).join('\n');
+        } else {
+            const plans = db.listSubscriptionPlans({ activeOnly: true });
+            const freePlan = plans.find((p) => p.isFree);
+            const trialPitch = freePlan
+                ? `وعندنا باقة *تجربة مجانية (${freePlan.durationLabelAr}) بدون بطاقة بنكية*!`
+                : 'وتقدر تسجّل وتجرّبها في أقل من دقيقة!';
+            outgoingMsg = [
+                `👋 يا هلا *${recipientName}*!`,
+                `شاركك *${ownerName}* هذا الموعد عبر المساعد الذكي لمنصة *${brandName}* حتى ما يفوتكم اللقاء:`,
+                '',
+                `📌 *${appt.title}*`,
+                `🗓 ${gregStr}`,
+                hijriStr ? `🌙 ${hijriStr}` : null,
+                `📅 أضفه لتقويم جوالك بضغطة واحدة:\n${quickAddUrl}`,
+                '',
+                `أنا مساعد *${brandName}* الذكي على واتساب 🤖 — أرتّب مواعيدك من رسائلك النصية أو الصوتية أو الصور وأذكّرك فيها تلقائيًا، ${trialPitch}`,
+                `إذا عندك أي استفسار عن الموعد أو ودّك تسولف معي وتعرف كيف ترتّب جدولك بنفس الطريقة، رد علي هنا وبكون معك 😊`,
+                '',
+                `_(لإيقاف الرسائل، أرسل: إيقاف)_`,
+            ].filter(Boolean).join('\n');
+        }
+
+        try {
+            await messenger.send(recipientJid, outgoingMsg, {
+                allowNonSubscriber: true,
+                reason: 'shared_appointment_invite',
+            });
+        } catch (err) {
+            return {
+                ok: false,
+                error: `تعذر إرسال الموعد إلى +${phone} عبر واتساب: ${err && err.message ? err.message : 'تحقق من أن الرقم مسجل في واتساب'}`,
+            };
+        }
+
+        // Seed guest conversation memory so when Client B replies, the guest agent has full context
+        if (!recipientSub.subscribed || !recipientSub.active) {
+            db.addChatMessage(recipientJid, 'model', outgoingMsg);
+        }
+
+        const shareRow = db.createAppointmentShare({
+            appointmentId: apptId,
+            ownerJid: jid,
+            ownerName,
+            recipientName,
+            recipientPhone: phone,
+            recipientJid,
+            isRecipientSubscriber: Boolean(recipientSub.subscribed && recipientSub.active),
+            recipientAppointmentId,
+        });
+
+        return {
+            ok: true,
+            share_id: Number(shareRow.id),
+            appointment_id: apptId,
+            recipient_name: recipientName,
+            recipient_phone: phone,
+            recipient_is_subscriber: Boolean(recipientSub.subscribed && recipientSub.active),
+            contact_saved: true,
+            signup_url: `${baseUrl}/#subscribe`,
+            message: recipientSub.subscribed && recipientSub.active
+                ? `تم إرسال الموعد إلى ${recipientName} (+${phone}) وإضافته تلقائيًا لجدوله وتقويمه.`
+                : `تم إرسال تفاصيل الموعد إلى ${recipientName} (+${phone}) على الواتساب مع دعوة ودودة للتجربة، وتم حفظ رقمه في أرقامك المرتبطة.`,
         };
     }
 
@@ -517,7 +867,10 @@ async function runAgent({ jid, subscriberName = '', text = '', media = null }) {
         return { handled: false, reason: 'empty' };
     }
 
-    const systemInstruction = buildSystemInstruction(subscriberName, senderName, settings.customInstructions, calUrls);
+    let linkedContacts = [];
+    try { linkedContacts = db.listLinkedContacts(jid); } catch {}
+
+    const systemInstruction = buildSystemInstruction(subscriberName, senderName, settings.customInstructions, calUrls, linkedContacts);
     const contents = buildHistoryContents(jid, settings.maxHistory);
     contents.push({ role: 'user', parts: userParts });
 
@@ -619,12 +972,157 @@ async function testAgent(overrideSettings = {}) {
     };
 }
 
+const MAX_GUEST_REPLIES = 15;
+const GUEST_OPT_OUT_RE = /^(إيقاف|ايقاف|توقف|لا\s*تراسلني|لا\s*ترسل|الغاء\s*الرسائل|إلغاء\s*الرسائل|stop|unsubscribe|opt\s*out)$/i;
+
+function buildGuestSystemInstruction({ senderName, shares, baseUrl, plansSummary }) {
+    const t = formatRiyadhNow();
+    const latest = shares[0] || {};
+    const guestName = latest.recipient_name || '';
+    const inviterName = latest.owner_name || 'صديقك';
+    const sharedLines = shares.slice(0, 5).map((s, idx) => {
+        const d = s.appt_event_at ? new Date(s.appt_event_at) : null;
+        const dt = d && !isNaN(d.getTime()) ? dates.formatDateTime(d) : '';
+        const hj = d && !isNaN(d.getTime()) ? (dates.formatHijri(d) || '') : '';
+        const quickUrl = d && !isNaN(d.getTime())
+            ? calendar.buildGoogleEventUrl({ id: s.appointment_id, title: s.appt_title || 'موعد', event_at: s.appt_event_at }, senderName)
+            : '';
+        return `${idx + 1}. «${s.appt_title || 'موعد'}» مع ${s.owner_name || inviterName}${dt ? ` — ${dt}` : ''}${hj ? ` (${hj})` : ''}${s.appt_status === 'cancelled' ? ' [ملغى]' : ''}${quickUrl ? ` | رابط إضافة لتقويم Google: ${quickUrl}` : ''}`;
+    });
+
+    return [
+        `أنت المساعد الذكي لمنصة «${senderName || 'مواعيد'}» عبر واتساب، وتتحدث الآن مع ضيف غير مشترك بعد.`,
+        `الوقت والتاريخ الحالي (توقيت الرياض UTC+3): ${t.weekdayAr}، ${t.gregDate} الساعة ${t.timeStr}${t.hijri ? ` (${t.hijri})` : ''}.`,
+        guestName ? `اسم الضيف: ${guestName}.` : null,
+        `من شاركه الموعد: ${inviterName}.`,
+        '',
+        'المواعيد المشتركة مع هذا الضيف حاليًا:',
+        ...sharedLines,
+        '',
+        `رابط التسجيل في المنصة: ${baseUrl}/#subscribe`,
+        plansSummary ? `الباقات المتاحة حاليًا: ${plansSummary}` : null,
+        '',
+        'أسلوبك وهدفك في المحادثة مع الضيف:',
+        '1. سولف معه بأسلوب سعودي/عربي ودود جدًا، طبيعي، وخفيف دم وغير مزعج (بدون مبالغة أو إلحاح تجاري فج).',
+        '2. أجبه أولًا على أي سؤال أو تعليق بخصوص الموعد الذي شاركه إياه ' + inviterName + ' بدقة ولطف.',
+        '3. اجذبه بلطف للتسجيل في منصة «مواعيد» من خلال عرض القيمة الحقيقية بأسلوب شيّق ومختصر:',
+        '   - يقدر يرسل مواعيده بنص عادي أو رسالة صوتية أو صورة أو PDF داخل واتساب بدون تطبيقات إضافية.',
+        '   - يحصل على تذكيرين تلقائيين (قبل الموعد بيوم وصباح يومه) بالتاريخ الميلادي والهجري + مزامنة فورية مع تقويم جواله + مشاركة المواعيد مع أصدقائه وأهله مثل ما فعل ' + inviterName + '.',
+        '   - إذا كانت هناك باقة تجربة مجانية (بدون بطاقة بنكية) فاذكرها كفرصة سهلة جدًا للتجربة في أقل من دقيقة!',
+        `   - أخبره أنه بمجرد تسجيله عبر الرابط (${baseUrl}/#subscribe) سينضاف الموعد المشترك مع ${inviterName} تلقائيًا لجدوله وتصله تذكيراته فورًا!`,
+        '4. مهم جدًا: لا تدّعِ أنك سجّلت له موعدًا جديدًا أو فعلت له تذكيرًا وهو لم يشترك بعد؛ بل وضّح له بلطف أن الموعد محفوظ، وبمجرد تفعيل حسابه عبر رابط الاشتراك في ثوانٍ (تأكيد برمز واتساب) يتفعّل كل شيء تلقائيًا.',
+        '5. إذا أظهر رغبة في التوقف أو عدم الإزعاج، احترم رغبته فورًا وأخبره أن بإمكانه إرسال «إيقاف» في أي وقت.',
+        '6. استخدم نجمة واحدة *للنص العريض* في واتساب وليس نجمتين **، وأبقِ الردود قصيرة وممتعة ومناسبة للواتساب.',
+    ].filter((l) => l !== null).join('\n');
+}
+
+async function runGuestAgent({ jid, text = '', shares = [] }) {
+    const cleanText = String(text || '').trim();
+    if (!cleanText || !Array.isArray(shares) || !shares.length) {
+        return { handled: false };
+    }
+
+    if (GUEST_OPT_OUT_RE.test(cleanText)) {
+        db.markRecipientOptedOut(jid);
+        return {
+            handled: true,
+            reply: 'تم إيقاف الرسائل بنجاح ولن نزعجك مجددًا. نتمنى لك يومًا سعيدًا 🌹',
+        };
+    }
+
+    const latest = shares[0];
+    const currentReplies = Number(latest.guest_reply_count || 0);
+    const baseUrl = calendar.getEffectiveBaseUrl();
+    const signupUrl = `${baseUrl}/#subscribe`;
+    let senderName = 'مواعيد';
+    try { senderName = db.getSenderSettings().senderName || senderName; } catch {}
+
+    if (currentReplies >= MAX_GUEST_REPLIES) {
+        if (currentReplies === MAX_GUEST_REPLIES) {
+            db.incrementGuestReplyCount(jid);
+            return {
+                handled: true,
+                reply: `سعدت جدًا بالسوالف معك! 😊 عشان أكمل أرتب لك مواعيدك وأذكّرك فيها تلقائيًا، سجّل رقمك في أقل من دقيقة عبر الرابط:\n${signupUrl}`,
+            };
+        }
+        return { handled: false, reason: 'guest_limit_reached' };
+    }
+
+    const settings = db.getAgentSettings();
+    const plans = db.listSubscriptionPlans({ activeOnly: true });
+    const plansSummary = plans.map((p) => (
+        p.isFree
+            ? `${p.nameAr} (مجانًا لمدة ${p.durationLabelAr} بدون بطاقة بنكية)`
+            : `${p.nameAr} (${p.basePrice} ر.س لمدة ${p.durationLabelAr})`
+    )).join(' | ');
+
+    if (!settings.enabled || !settings.apiKey) {
+        db.incrementGuestReplyCount(jid);
+        const dt = latest.appt_event_at ? dates.formatDateTime(new Date(latest.appt_event_at)) : '';
+        const freePlan = plans.find((p) => p.isFree);
+        const reply = [
+            `يا هلا *${latest.recipient_name || 'بك'}*! 😊`,
+            `موعدك المشترك من *${latest.owner_name || 'صديقك'}*: *${latest.appt_title || 'موعد'}*${dt ? ` (${dt})` : ''}.`,
+            '',
+            freePlan
+                ? `تقدر تسجّل معنا في *${freePlan.nameAr}* (${freePlan.durationLabelAr} مجانًا بدون بطاقة) عشان أذكّرك بهذا الموعد وكل مواعيدك الجاية تلقائيًا من واتساب:`
+                : 'تقدر تسجّل معنا في أقل من دقيقة عشان أذكّرك بهذا الموعد وكل مواعيدك الجاية تلقائيًا من واتساب:',
+            signupUrl,
+        ].join('\n');
+        return { handled: true, reply };
+    }
+
+    const systemInstruction = buildGuestSystemInstruction({
+        senderName,
+        shares,
+        baseUrl,
+        plansSummary,
+    });
+    const contents = buildHistoryContents(jid, 10);
+    contents.push({ role: 'user', parts: [{ text: cleanText.slice(0, 2000) }] });
+
+    try {
+        const { data, usedModel } = await generateWithFallback({
+            apiKey: settings.apiKey,
+            preferredModel: settings.model,
+            contents,
+            systemInstruction,
+            tools: null,
+        });
+        const candidate = data && data.candidates && data.candidates[0];
+        const parts = (candidate && candidate.content && Array.isArray(candidate.content.parts))
+            ? candidate.content.parts
+            : [];
+        let reply = parts
+            .filter((p) => p && typeof p.text === 'string' && p.text.trim())
+            .map((p) => p.text.trim())
+            .join('\n')
+            .trim();
+        if (!reply) {
+            reply = `يا هلا! يسعدني أساعدك في موعدك، وتقدر تسجّل في *${senderName}* خلال دقيقة وتجرب التذكيرات التلقائية مجانًا:\n${signupUrl}`;
+        }
+        reply = reply.replace(/\*\*([^*\n]+)\*\*/g, '*$1*');
+        db.addChatMessage(jid, 'user', cleanText);
+        db.addChatMessage(jid, 'model', reply);
+        db.incrementGuestReplyCount(jid);
+        return { handled: true, reply, model: usedModel };
+    } catch (err) {
+        console.error('❌ تعذر رد الوكيل على الضيف:', err && err.message ? err.message : err);
+        db.incrementGuestReplyCount(jid);
+        return {
+            handled: true,
+            reply: `يا هلا *${latest.recipient_name || 'بك'}*! 😊 تقدر تسجّل في منصة *${senderName}* خلال دقيقة واحدة وتستفيد من التذكيرات التلقائية وربط التقويم:\n${signupUrl}`,
+        };
+    }
+}
+
 module.exports = {
     isEnabled,
     isSupportedMime,
     cleanMimeType,
     parseRiyadhDate,
     runAgent,
+    runGuestAgent,
     testAgent,
     executeTool,
 };

@@ -197,6 +197,40 @@ function init() {
     if (!logCols.has('device_fingerprint')) {
         db.exec("ALTER TABLE activity_logs ADD COLUMN device_fingerprint TEXT NOT NULL DEFAULT ''");
     }
+
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS linked_contacts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner_jid TEXT NOT NULL,
+            contact_name TEXT NOT NULL,
+            contact_phone TEXT NOT NULL,
+            contact_jid TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            UNIQUE(owner_jid, contact_jid)
+        );
+        CREATE INDEX IF NOT EXISTS idx_linked_contacts_owner ON linked_contacts(owner_jid, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS appointment_shares (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            appointment_id INTEGER NOT NULL,
+            owner_jid TEXT NOT NULL,
+            owner_name TEXT NOT NULL DEFAULT '',
+            recipient_name TEXT NOT NULL DEFAULT '',
+            recipient_phone TEXT NOT NULL,
+            recipient_jid TEXT NOT NULL,
+            is_recipient_subscriber INTEGER NOT NULL DEFAULT 0,
+            recipient_appointment_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'sent',
+            guest_reply_count INTEGER NOT NULL DEFAULT 0,
+            last_guest_reply_at INTEGER,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_shares_appt ON appointment_shares(appointment_id);
+        CREATE INDEX IF NOT EXISTS idx_shares_recipient ON appointment_shares(recipient_jid, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_shares_owner ON appointment_shares(owner_jid, created_at DESC);
+    `);
 }
 
 function addAppointment(chatJid, title, eventAtMs, stage, nextReminderAtMs) {
@@ -1272,11 +1306,212 @@ function getActivityLogStats() {
     };
 }
 
+function normalizeArabicText(raw) {
+    return String(raw || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[\u064B-\u065F\u0670]/g, '')
+        .replace(/[أإآ]/g, 'ا')
+        .replace(/ة/g, 'ه')
+        .replace(/ى/g, 'ي')
+        .replace(/\s+/g, ' ');
+}
+
+function upsertLinkedContact(ownerJid, contactName, rawPhone) {
+    const phone = normalizePhone(rawPhone);
+    if (!/^\d{10,15}$/.test(phone)) {
+        return { ok: false, error: 'رقم الجوال غير صالح — يرجى إدخال رقم صحيح مثل 05XXXXXXXX أو 9665XXXXXXXX' };
+    }
+    const contactJid = `${phone}@c.us`;
+    if (String(ownerJid || '').trim() === contactJid) {
+        return { ok: false, error: 'لا يمكنك ربط رقمك الشخصي كجهة اتصال أخرى' };
+    }
+    const cleanName = String(contactName || '').trim().slice(0, 80) || phone;
+    const now = Date.now();
+    db.prepare(`
+        INSERT INTO linked_contacts (owner_jid, contact_name, contact_phone, contact_jid, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(owner_jid, contact_jid) DO UPDATE SET
+            contact_name = CASE WHEN excluded.contact_name != '' THEN excluded.contact_name ELSE linked_contacts.contact_name END,
+            contact_phone = excluded.contact_phone,
+            updated_at = excluded.updated_at
+    `).run(String(ownerJid), cleanName, phone, contactJid, now, now);
+    const row = db.prepare('SELECT * FROM linked_contacts WHERE owner_jid = ? AND contact_jid = ?').get(String(ownerJid), contactJid);
+    return { ok: true, contact: row };
+}
+
+function listLinkedContacts(ownerJid) {
+    return db.prepare(`
+        SELECT id, owner_jid, contact_name, contact_phone, contact_jid, created_at, updated_at
+        FROM linked_contacts
+        WHERE owner_jid = ?
+        ORDER BY updated_at DESC, id DESC
+    `).all(String(ownerJid || ''));
+}
+
+function findLinkedContactByName(ownerJid, query) {
+    const q = normalizeArabicText(query);
+    if (!q) return null;
+    const qCompact = q.replace(/\s+/g, '');
+    const rows = listLinkedContacts(ownerJid);
+    // Exact normalized match first
+    for (const r of rows) {
+        const n = normalizeArabicText(r.contact_name);
+        if (n === q || n.replace(/\s+/g, '') === qCompact) return r;
+    }
+    // Partial match
+    for (const r of rows) {
+        const n = normalizeArabicText(r.contact_name);
+        if (n.includes(q) || q.includes(n) || n.replace(/\s+/g, '').includes(qCompact)) return r;
+    }
+    // Phone match fallback
+    const phoneDigits = normalizePhone(query);
+    if (phoneDigits.length >= 7) {
+        for (const r of rows) {
+            if (r.contact_phone.endsWith(phoneDigits) || r.contact_phone === phoneDigits) return r;
+        }
+    }
+    return null;
+}
+
+function deleteLinkedContact(ownerJid, idOrQuery) {
+    const owner = String(ownerJid || '');
+    const numId = parseInt(idOrQuery, 10);
+    if (Number.isFinite(numId) && String(numId) === String(idOrQuery).trim()) {
+        const res = db.prepare('DELETE FROM linked_contacts WHERE owner_jid = ? AND id = ?').run(owner, numId);
+        if (Number(res.changes || 0) > 0) return { ok: true };
+    }
+    const found = findLinkedContactByName(owner, String(idOrQuery || ''));
+    if (!found) return { ok: false };
+    db.prepare('DELETE FROM linked_contacts WHERE owner_jid = ? AND id = ?').run(owner, found.id);
+    return { ok: true, removed: found };
+}
+
+function createAppointmentShare({
+    appointmentId,
+    ownerJid,
+    ownerName = '',
+    recipientName = '',
+    recipientPhone,
+    recipientJid,
+    isRecipientSubscriber = false,
+    recipientAppointmentId = null,
+}) {
+    const now = Date.now();
+    const res = db.prepare(`
+        INSERT INTO appointment_shares (
+            appointment_id, owner_jid, owner_name, recipient_name, recipient_phone,
+            recipient_jid, is_recipient_subscriber, recipient_appointment_id, status,
+            guest_reply_count, last_guest_reply_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sent', 0, NULL, ?, ?)
+    `).run(
+        Number(appointmentId),
+        String(ownerJid),
+        String(ownerName || '').trim().slice(0, 120),
+        String(recipientName || '').trim().slice(0, 120),
+        String(recipientPhone || '').trim(),
+        String(recipientJid || '').trim(),
+        isRecipientSubscriber ? 1 : 0,
+        recipientAppointmentId != null ? Number(recipientAppointmentId) : null,
+        now,
+        now,
+    );
+    return db.prepare('SELECT * FROM appointment_shares WHERE id = ?').get(Number(res.lastInsertRowid));
+}
+
+function getSharesByAppointment(appointmentId) {
+    return db.prepare(`
+        SELECT * FROM appointment_shares
+        WHERE appointment_id = ?
+        ORDER BY created_at ASC
+    `).all(Number(appointmentId));
+}
+
+function getSharesByOwner(ownerJid) {
+    return db.prepare(`
+        SELECT * FROM appointment_shares
+        WHERE owner_jid = ?
+        ORDER BY created_at DESC
+    `).all(String(ownerJid || ''));
+}
+
+function countSharesForAppointment(appointmentId) {
+    const row = db.prepare('SELECT COUNT(*) AS c FROM appointment_shares WHERE appointment_id = ?').get(Number(appointmentId));
+    return Number((row && row.c) || 0);
+}
+
+function countOwnerSharesSince(ownerJid, sinceMs) {
+    const row = db.prepare('SELECT COUNT(*) AS c FROM appointment_shares WHERE owner_jid = ? AND created_at >= ?').get(String(ownerJid || ''), Number(sinceMs));
+    return Number((row && row.c) || 0);
+}
+
+function isRecipientOptedOut(recipientJid) {
+    const row = db.prepare("SELECT id FROM appointment_shares WHERE recipient_jid = ? AND status = 'opted_out' LIMIT 1").get(String(recipientJid || ''));
+    return Boolean(row);
+}
+
+function markRecipientOptedOut(recipientJid) {
+    const now = Date.now();
+    db.prepare("UPDATE appointment_shares SET status = 'opted_out', updated_at = ? WHERE recipient_jid = ?").run(now, String(recipientJid || ''));
+}
+
+function getActiveGuestSharesForRecipient(recipientJid, nowMs = Date.now()) {
+    if (!recipientJid) return [];
+    if (isRecipientOptedOut(recipientJid)) return [];
+    const windowStart = nowMs - (14 * 24 * 60 * 60 * 1000);
+    return db.prepare(`
+        SELECT s.*, a.title AS appt_title, a.event_at AS appt_event_at, a.status AS appt_status
+        FROM appointment_shares s
+        LEFT JOIN appointments a ON a.id = s.appointment_id
+        WHERE s.recipient_jid = ?
+          AND s.status != 'opted_out'
+          AND (s.created_at >= ? OR (a.event_at IS NOT NULL AND a.event_at >= ?))
+        ORDER BY s.created_at DESC
+        LIMIT 10
+    `).all(String(recipientJid), windowStart, nowMs - (24 * 60 * 60 * 1000));
+}
+
+function incrementGuestReplyCount(recipientJid) {
+    const latest = db.prepare(`
+        SELECT id, guest_reply_count FROM appointment_shares
+        WHERE recipient_jid = ? AND status != 'opted_out'
+        ORDER BY created_at DESC LIMIT 1
+    `).get(String(recipientJid || ''));
+    if (!latest) return 0;
+    const next = Number(latest.guest_reply_count || 0) + 1;
+    db.prepare('UPDATE appointment_shares SET guest_reply_count = ?, last_guest_reply_at = ?, updated_at = ? WHERE id = ?')
+        .run(next, Date.now(), Date.now(), latest.id);
+    return next;
+}
+
+function getPendingUpcomingSharesForNewSubscriber(recipientJid, nowMs = Date.now()) {
+    return db.prepare(`
+        SELECT s.*, a.title AS appt_title, a.event_at AS appt_event_at, a.status AS appt_status
+        FROM appointment_shares s
+        INNER JOIN appointments a ON a.id = s.appointment_id
+        WHERE s.recipient_jid = ?
+          AND s.status != 'opted_out'
+          AND s.recipient_appointment_id IS NULL
+          AND a.status = 'active'
+          AND a.event_at >= ?
+        ORDER BY a.event_at ASC
+    `).all(String(recipientJid || ''), nowMs);
+}
+
+function setShareRecipientAppointmentId(shareId, recipientAppointmentId) {
+    db.prepare('UPDATE appointment_shares SET recipient_appointment_id = ?, is_recipient_subscriber = 1, updated_at = ? WHERE id = ?')
+        .run(recipientAppointmentId != null ? Number(recipientAppointmentId) : null, Date.now(), Number(shareId));
+}
+
 module.exports = {
     init, addAppointment, listActive, getById, cancel, cancelAllForChat, updateAppointment, setAppointmentGoogleEventId, dueReminders, updateReminder, markPast,
     addChatMessage, getChatHistory, clearChatHistory,
     setContactGoogleCalendar, getContactGoogleCalendar, countGoogleCalendarConnected,
-    getOwner, setOwner, upsertContact, getContact, getContactByJidOrPhone, getContactByCalendarToken, ensureCalendarToken, hasUsedFreeTrial, checkSubscriptionStatus, checkAppointmentQuota, computeExpiryMs, formatDurationAr, formatDurationEn, isSubscribed, getContacts, deleteContact, clearContacts, getAppointmentSummary, listByChat,
+    getOwner, setOwner, upsertContact, getContact, getContactByJidOrPhone, getContactByCalendarToken, ensureCalendarToken, hasUsedFreeTrial, checkSubscriptionStatus, checkAppointmentQuota, computeExpiryMs, formatDurationAr, formatDurationEn, isSubscribed, getContacts, deleteContact, clearContacts, getAppointmentSummary, listByChat, normalizePhone,
+    upsertLinkedContact, listLinkedContacts, findLinkedContactByName, deleteLinkedContact,
+    createAppointmentShare, getSharesByAppointment, getSharesByOwner, countSharesForAppointment, countOwnerSharesSince,
+    isRecipientOptedOut, markRecipientOptedOut, getActiveGuestSharesForRecipient, incrementGuestReplyCount,
+    getPendingUpcomingSharesForNewSubscriber, setShareRecipientAppointmentId,
     getSetting, setSetting, deleteSetting,
     defaultPlan, getPlan, savePlan,
     listSubscriptionPlans, getSubscriptionPlan, createSubscriptionPlan, updateSubscriptionPlan, deleteSubscriptionPlan, defaultSeedPlans,

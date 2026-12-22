@@ -23,6 +23,7 @@ const HELP_TEXT = [
     '• أرسل رسالة صوتية بموعدك أو سؤالك وسأفهمها فورًا',
     '• أرسل صورة أو ملف PDF (تذكرة، بطاقة موعد، جدول) وسأقرأه وأسجّله',
     '• اسأل أو عدّل بحرية: "وش مواعيدي هذا الأسبوع؟" أو "أجّل موعد الطبيب لبكرة الساعة 6"',
+    '• اربط أرقام أصدقائك وشاركهم مواعيدك: "اربط رقم عبدالله 05XXXXXXXX" أو اطلب مشاركة أي موعد معه عبر واتساب',
     '',
     'أوامر سريعة (اختيارية): موعودي | حذف 2 | مساعدة',
 ].join('\n');
@@ -333,20 +334,22 @@ function clearPending(jid) {
     try { db.clearChatHistory(jid); } catch {}
 }
 
-async function resolveSubscriberJid(msg) {
+async function resolveIncomingPhoneJid(msg) {
     const rawJid = String((msg && msg.from) || '').trim();
     if (!rawJid) return null;
 
-    const direct = db.getContactByJidOrPhone(rawJid);
-    if (direct) return { contact: direct, jid: direct.jid };
+    if (rawJid.endsWith('@c.us') || rawJid.endsWith('@s.whatsapp.net')) {
+        const phone = normalizePhone(rawJid.split('@')[0]);
+        if (/^\d{10,15}$/.test(phone)) return `${phone}@c.us`;
+    }
 
     if (client && typeof client.getContactLidAndPhone === 'function') {
         try {
             const mapped = await client.getContactLidAndPhone([rawJid]);
             const entry = Array.isArray(mapped) ? mapped[0] : null;
             if (entry && entry.pn) {
-                const byPn = db.getContactByJidOrPhone(entry.pn);
-                if (byPn) return { contact: byPn, jid: byPn.jid };
+                const phone = normalizePhone(String(entry.pn).split('@')[0]);
+                if (/^\d{10,15}$/.test(phone)) return `${phone}@c.us`;
             }
         } catch {
         }
@@ -356,11 +359,27 @@ async function resolveSubscriberJid(msg) {
         try {
             const waContact = await msg.getContact();
             if (waContact && waContact.number) {
-                const byNum = db.getContactByJidOrPhone(waContact.number);
-                if (byNum) return { contact: byNum, jid: byNum.jid };
+                const phone = normalizePhone(waContact.number);
+                if (/^\d{10,15}$/.test(phone)) return `${phone}@c.us`;
             }
         } catch {
         }
+    }
+
+    return null;
+}
+
+async function resolveSubscriberJid(msg) {
+    const rawJid = String((msg && msg.from) || '').trim();
+    if (!rawJid) return null;
+
+    const direct = db.getContactByJidOrPhone(rawJid);
+    if (direct) return { contact: direct, jid: direct.jid };
+
+    const resolvedPhoneJid = await resolveIncomingPhoneJid(msg);
+    if (resolvedPhoneJid) {
+        const byPhone = db.getContactByJidOrPhone(resolvedPhoneJid);
+        if (byPhone) return { contact: byPhone, jid: byPhone.jid };
     }
 
     return null;
@@ -373,6 +392,31 @@ async function handleMessage(msg) {
 
     const subscriber = await resolveSubscriberJid(msg);
     if (!subscriber) {
+        // Check if this non-subscriber was invited to a shared appointment and wants to chat
+        const guestJid = await resolveIncomingPhoneJid(msg);
+        if (guestJid) {
+            const guestShares = db.getActiveGuestSharesForRecipient(guestJid);
+            if (guestShares.length) {
+                const guestText = String(msg.caption || msg.body || '').trim();
+                if (!guestText) return;
+                try {
+                    const res = await agent.runGuestAgent({
+                        jid: guestJid,
+                        text: guestText,
+                        shares: guestShares,
+                    });
+                    if (res && res.handled && res.reply) {
+                        await messenger.send(guestJid, res.reply, {
+                            allowNonSubscriber: true,
+                            reason: 'guest_share_chat',
+                        });
+                    }
+                } catch (err) {
+                    console.error('❌ فشلت محادثة الضيف:', err && err.message ? err.message : err);
+                }
+                return;
+            }
+        }
         console.log(`🚫 تجاهل رسالة من رقم غير مسجل في قائمة المشتركين: ${rawJid}`);
         return;
     }

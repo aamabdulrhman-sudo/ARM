@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="google-site-verification" content="bf9McZ0X-bSJbcCOSXNUnSu5rRIhzcckdyb4LPSm9hE" />
     <title>مواعيد (Mawaid) — إدارة وتذكير المواعيد عبر واتساب</title>
-    <link rel="stylesheet" href="/style.css?v=20261221e">
-    <script src="/i18n.js?v=20261221e"></script>
+    <link rel="stylesheet" href="/style.css?v=20261222">
+    <script src="/i18n.js?v=20261222"></script>
 </head>
 <body>
     <header class="topbar">
@@ -174,11 +174,19 @@
                         <div class="price-breakdown" id="priceBreakdown" style="display:none"></div>
                     </div>
 
+                    <div class="info-box" id="refundDisclosureBox" style="display:none; margin-top:12px; font-size:13px; line-height:1.7;">
+                        <strong data-i18n="refundNoticeTitle">سياسة الاسترداد وشفافية الأسعار (قبل الدفع):</strong>
+                        <span data-i18n="refundNoticeBody">السعر الموضح نهائي ولا تُفرض أي رسوم إضافية لبوابة الدفع أو البطاقات البنكية. يحق لك طلب استرداد كامل المبلغ خلال 7 أيام ميلادية في حال عدم الاستخدام الفعلي أو وجود خلل تقني أو خصم مكرر عبر البريد a.a.m.abdulrhman@gmail.com (يُعاد المبلغ لنفس وسيلة الدفع خلال 7–14 يوم عمل).</span>
+                        <a href="/refund-policy" target="_blank" rel="noopener" data-i18n="refundNoticeLink">قراءة سياسة الاسترداد كاملة</a>
+                    </div>
+
                     <label class="checkbox-row">
                         <input type="checkbox" id="acceptTerms" required>
                         <span>
                             <span data-i18n="agreeTermsPrefix">أقرّ وأوافق على</span>
                             <a href="/terms" target="_blank" rel="noopener" data-i18n="agreeTermsLink">شروط وسياسة الاستخدام</a>
+                            <span data-i18n="agreeRefundAnd">و</span>
+                            <a href="/refund-policy" target="_blank" rel="noopener" data-i18n="agreeRefundLink">سياسة الاسترداد</a>
                             <span data-i18n="agreeTermsSuffix">وأتحمل كامل المسؤولية عن صحة الرقم المضاف.</span>
                         </span>
                     </label>
@@ -201,7 +209,11 @@
 
                 <div class="info-box" id="subPayRedirect" style="display:none; margin-top:14px;">
                     <strong id="subPayRedirectTitle"></strong>
-                    <div id="subPayRedirectDetail" style="margin:6px 0 12px;"></div>
+                    <div id="subPayRedirectDetail" style="margin:6px 0 8px;"></div>
+                    <div class="muted" style="font-size:12.5px; margin:0 0 12px;">
+                        <span data-i18n="subPayRefundReminder">السعر نهائي بدون أي رسوم بطاقات إضافية — تخضع العملية لـ</span>
+                        <a href="/refund-policy" target="_blank" rel="noopener" data-i18n="agreeRefundLink">سياسة الاسترداد</a>.
+                    </div>
                     <a class="btn btn-sm" id="subPayGoBtn" href="#" data-i18n="subPayGoBtn">الانتقال الآن إلى صفحة الدفع</a>
                 </div>
 
@@ -256,10 +268,11 @@
 
     <footer class="site-footer">
         <div class="footer-inner">
-            <span><span data-i18n="footerHome">مواعيد — إدارة وتذكير المواعيد عبر واتساب</span> (Mawaid)</span>
+            <span><span data-i18n="footerHome">مواعيد — إدارة وتذكير المواعيد عبر واتساب</span> (Mawaid) — <span class="muted" data-i18n="footerLicense">وثيقة العمل الحر: 252289210</span></span>
             <div class="footer-links">
                 <a href="#subscribe" data-i18n="navSubscribe">الاشتراك</a>
                 <a href="#unsubscribe" data-i18n="navUnsubscribe">إلغاء الاشتراك</a>
+                <a href="/refund-policy" data-i18n="navRefund">سياسة الاسترداد</a>
                 <a href="/privacy">سياسة الخصوصية / Privacy Policy</a>
                 <a href="/terms" data-i18n="navTerms">الشروط والسياسة</a>
                 <a href="/login" data-i18n="navAdminLogin">دخول المشرف</a>
@@ -482,6 +495,10 @@
             }
 
             document.getElementById('promoSection').style.display = selected.isFree ? 'none' : 'block';
+            const refundBox = document.getElementById('refundDisclosureBox');
+            if (refundBox) {
+                refundBox.style.display = (!selected.isFree && pricing.finalPrice > 0) ? 'block' : 'none';
+            }
             const selDur = I18N.pick(selected.durationLabelAr, selected.durationLabelEn);
             const selName = I18N.pick(selected.nameAr, selected.nameEn);
             document.getElementById('selectedTierBar').textContent = selected.isFree

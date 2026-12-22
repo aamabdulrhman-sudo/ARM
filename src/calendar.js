@@ -202,9 +202,26 @@ function renderConnectPage(contact, urls, activeAppointments, options = {}) {
     const gcalEmail = escapeHtml(contact.google_cal_email || '');
     const flashMsg = options.flashMsg ? escapeHtml(options.flashMsg) : '';
     const flashErr = options.flashErr ? escapeHtml(options.flashErr) : '';
+    const linkedContacts = Array.isArray(options.linkedContacts) ? options.linkedContacts : [];
     const gcalConnectUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/google/connect`);
     const gcalSyncNowUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/google/sync`);
     const gcalDisconnectUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/google/disconnect`);
+    const addLinkedUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/contacts/add`);
+
+    const linkedContactsRowsHtml = linkedContacts.length
+        ? linkedContacts.map((c) => {
+            const delUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/contacts/${c.id}/delete`);
+            return `<div class="appt-item" style="flex-wrap:wrap;">
+                <div>
+                    <div class="t">${escapeHtml(c.contact_name)}</div>
+                    <div class="d" dir="ltr" style="text-align:right;">+${escapeHtml(c.contact_phone)}</div>
+                </div>
+                <form method="POST" action="${delUrl}" style="display:inline;">
+                    <button type="submit" class="btn btn-sm btn-danger" style="padding:5px 11px; font-size:12px;">حذف</button>
+                </form>
+            </div>`;
+        }).join('')
+        : '<div class="empty" style="padding:14px 10px;">لا توجد أرقام مرتبطة بعد — يمكنك إضافتها هنا أو عبر الوكيل الذكي في واتساب (مثل: «اربط رقم عبدالله 05XXXXXXXX»).</div>';
 
     const gcalBlockHtml = gcalEnabled
         ? (gcalConnected
@@ -342,6 +359,26 @@ function renderConnectPage(contact, urls, activeAppointments, options = {}) {
             <div class="sp-orders-divider">
                 <h2 style="margin:0 0 12px; font-size:17px;">مواعيدك القادمة (${appts.length})</h2>
                 ${apptRowsHtml}
+            </div>
+
+            <!-- الأرقام المرتبطة لمشاركة المواعيد عبر واتساب -->
+            <div class="sp-orders-divider">
+                <h2 style="margin:0 0 6px; font-size:17px;">الأرقام المرتبطة لمشاركة المواعيد (${linkedContacts.length})</h2>
+                <p class="muted" style="margin:0 0 12px; font-size:13.5px;">اربط أرقام أصدقائك أو زملائك لتسهيل مشاركة المواعيد معهم مباشرة من محادثة واتساب.</p>
+                <form method="POST" action="${addLinkedUrl}" style="margin-bottom:14px;">
+                    <div class="sp-grid-2">
+                        <div>
+                            <label for="lcName" style="margin-top:0;">الاسم (مثل: عبدالله)</label>
+                            <input type="text" id="lcName" name="name" maxlength="80" placeholder="اسم الشخص" required>
+                        </div>
+                        <div>
+                            <label for="lcPhone" style="margin-top:0;">رقم الجوال (واتساب)</label>
+                            <input type="tel" id="lcPhone" name="phone" placeholder="05XXXXXXXX أو 9665XXXXXXXX" required>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-sm" style="margin-top:10px;">+ ربط وحفظ الرقم</button>
+                </form>
+                ${linkedContactsRowsHtml}
             </div>
         </div>
     </main>

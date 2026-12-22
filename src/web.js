@@ -9,6 +9,7 @@ const streampay = require('./streampay');
 const agent = require('./agent');
 const calendar = require('./calendar');
 const gcal = require('./gcal');
+const reminders = require('./reminders');
 const { config } = require('./config');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -19,10 +20,13 @@ const OTP_COOLDOWN_MS = 60 * 1000;
 const OTP_HOUR_MS = 60 * 60 * 1000;
 const OTP_MAX_PER_HOUR = 5;
 const OTP_MAX_ATTEMPTS = 5;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILS = 10;
 
 const sessions = new Map();
 const subscribeOtps = new Map();
 const unsubscribeOtps = new Map();
+const loginAttempts = new Map();
 
 function hashOtp(code) {
     return crypto.createHash('sha256').update(String(code)).digest();
@@ -74,10 +78,46 @@ function getSession(req) {
     return session;
 }
 
-function createSession(res, username) {
+function isHttpsRequest(req) {
+    if (!req) return false;
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || '').split(',')[0].trim().toLowerCase();
+    return Boolean(req.secure || proto === 'https');
+}
+
+function createSession(res, username, req = null) {
     const token = crypto.randomBytes(32).toString('hex');
     sessions.set(token, { username, expires: Date.now() + SESSION_TTL_MS });
-    res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`);
+    const secureFlag = isHttpsRequest(req) ? '; Secure' : '';
+    res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${token}; HttpOnly; Path=/; SameSite=Lax${secureFlag}; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`);
+}
+
+function importPendingSharedAppointments(jid) {
+    const pending = db.getPendingUpcomingSharesForNewSubscriber(jid);
+    if (!pending.length) return [];
+    const imported = [];
+    for (const sh of pending) {
+        try {
+            const eventAt = new Date(sh.appt_event_at);
+            if (isNaN(eventAt.getTime())) continue;
+            const title = `${sh.appt_title || 'موعد'} (مع ${sh.owner_name || 'صديقك'})`.slice(0, 200);
+            const slots = reminders.reminderSlots(eventAt);
+            const next = slots.find((s) => s.at.getTime() > Date.now()) || null;
+            const newId = db.addAppointment(
+                jid,
+                title,
+                eventAt.getTime(),
+                next ? next.stage : 2,
+                next ? next.at.getTime() : null,
+            );
+            db.setShareRecipientAppointmentId(sh.id, newId);
+            const created = db.getById(newId);
+            if (created) {
+                gcal.syncCreateEvent(jid, created).catch(() => {});
+                imported.push(created);
+            }
+        } catch {}
+    }
+    return imported;
 }
 
 function requireAuth(req, res, next) {
@@ -328,6 +368,7 @@ function completePaidOrder(orderId, { streamInvoiceId = '', streamPaymentId = ''
             currency: order.currency || 'SAR',
             promoCode: order.promo_code || '',
             acceptedTerms: true,
+            acceptedRefundPolicy: true,
             otpVerified: true,
             paymentGateway: 'streampay',
             paymentOrderId: order.id,
@@ -335,7 +376,7 @@ function completePaidOrder(orderId, { streamInvoiceId = '', streamPaymentId = ''
             streamInvoiceId: order.stream_invoice_id || '',
             streamPaymentId: order.stream_payment_id || '',
             confirmedVia: via,
-            termsVersion: '2026-v1',
+            termsVersion: '2026-v2-refund',
             deviceSummary: clientInfo.deviceSummary || '',
             deviceId: clientInfo.deviceId || '',
             timezone: clientInfo.timezone || '',
@@ -347,12 +388,14 @@ function completePaidOrder(orderId, { streamInvoiceId = '', streamPaymentId = ''
         },
     });
 
+    const importedShares = importPendingSharedAppointments(order.jid);
     const calUrls = calendar.getCalendarUrls(calendarToken);
     const durAr = db.formatDurationAr(order.duration_value || 1, order.duration_unit || 'months');
     const expStr = expiresAt ? dates.formatDateTime(new Date(expiresAt)) : '';
     const welcomeMessage = [
         `✅ أهلًا ${order.name}! تم استلام دفعتك (${order.final_price} ${order.currency || 'SAR'}) وتفعيل *${order.plan_name || 'الباقة الاحترافية'}* لمدة *${durAr}* بنجاح.`,
         expStr ? `📅 يسري اشتراكك حتى: ${expStr}` : null,
+        importedShares.length ? `🤝 تمت إضافة ${importedShares.length} موعد مشترك قادم تلقائيًا إلى جدولك وتذكيراتك!` : null,
         '',
         'يمكنك الآن إرسال مواعيدك هنا مباشرة (نصًا أو رسالة صوتية أو صورة أو PDF) وسأتولى تسجيلها وتذكيرك بها تلقائيًا.',
         `🗓 لربط جدول مواعيدك الخاص بتقويم جوالك أو جهازك:\n${calUrls.connectUrl}`,
@@ -365,6 +408,14 @@ function completePaidOrder(orderId, { streamInvoiceId = '', streamPaymentId = ''
 function createServer() {
     const app = express();
     app.set('trust proxy', true);
+    app.disable('x-powered-by');
+    app.use((req, res, next) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+        res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+        res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+        next();
+    });
     app.use((req, res, next) => {
         try {
             const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
@@ -463,6 +514,10 @@ function createServer() {
         res.sendFile(path.join(PUBLIC_DIR, 'terms.html'), { dotfiles: 'allow' });
     });
 
+    app.get('/refund-policy', (req, res) => {
+        res.redirect(302, '/terms#refund-policy');
+    });
+
     app.get('/privacy', (req, res) => {
         res.sendFile(path.join(PUBLIC_DIR, 'privacy.html'), { dotfiles: 'allow' });
     });
@@ -528,13 +583,34 @@ function createServer() {
             return res.status(404).type('text/plain; charset=utf-8').send('رابط التقويم غير صالح أو تم إلغاء الاشتراك');
         }
         const rows = db.listActive(contact.jid);
+        const linkedContacts = db.listLinkedContacts(contact.jid);
         const urls = calendar.getCalendarUrls(contact.calendar_token, req);
         res.setHeader('Cache-Control', 'no-store');
         res.type('text/html; charset=utf-8').send(calendar.renderConnectPage(contact, urls, rows, {
             gcalEnabled: gcal.isConfigured(),
+            linkedContacts,
             flashMsg: req.query.msg ? String(req.query.msg) : '',
             flashErr: req.query.err ? String(req.query.err) : '',
         }));
+    });
+
+    app.post('/cal/:token/contacts/add', (req, res) => {
+        const contact = db.getContactByCalendarToken(req.params.token);
+        if (!contact) return res.status(404).send('رابط غير صالح');
+        const name = String((req.body && req.body.name) || '').trim();
+        const phone = String((req.body && req.body.phone) || '').trim();
+        const r = db.upsertLinkedContact(contact.jid, name, phone);
+        if (!r.ok) {
+            return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?err=${encodeURIComponent(r.error || 'تعذر حفظ الرقم')}`);
+        }
+        return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?msg=${encodeURIComponent(`تم ربط رقم ${r.contact.contact_name} (+${r.contact.contact_phone}) بنجاح ✓`)}`);
+    });
+
+    app.post('/cal/:token/contacts/:contactId/delete', (req, res) => {
+        const contact = db.getContactByCalendarToken(req.params.token);
+        if (!contact) return res.status(404).send('رابط غير صالح');
+        db.deleteLinkedContact(contact.jid, req.params.contactId);
+        return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?msg=${encodeURIComponent('تم حذف الرقم من الأرقام المرتبطة')}`);
     });
 
     app.get('/cal/:token/google/connect', (req, res) => {
@@ -862,7 +938,12 @@ function createServer() {
                 streamProductId: checkout.productId,
                 streamPaymentLinkId: checkout.paymentLinkId,
                 streamPaymentUrl: checkout.paymentUrl,
-                clientMeta: clientInfo,
+                clientMeta: {
+                    ...clientInfo,
+                    acceptedTerms: true,
+                    acceptedRefundPolicy: true,
+                    termsVersion: '2026-v2-refund',
+                },
                 planId: selectedPlan.id,
                 planName: selectedPlan.nameAr,
                 durationValue: selectedPlan.durationValue,
@@ -925,8 +1006,9 @@ function createServer() {
                 finalPrice: pricing.finalPrice,
                 promoCode: promoRow ? promoRow.code : '',
                 acceptedTerms: true,
+                acceptedRefundPolicy: true,
                 otpVerified: true,
-                termsVersion: '2026-v1',
+                termsVersion: '2026-v2-refund',
                 deviceSummary: clientInfo.deviceSummary,
                 deviceId: clientInfo.deviceId,
                 timezone: clientInfo.timezone,
@@ -938,11 +1020,13 @@ function createServer() {
             },
         });
 
+        const importedShares = importPendingSharedAppointments(jid);
         const calUrls = calendar.getCalendarUrls(calendarToken, req);
         const expLabel = expiresAt ? dates.formatDateTime(new Date(expiresAt)) : '';
         const welcomeMessage = [
             `✅ أهلًا ${record.name}! تم تفعيل *${selectedPlan.nameAr}* لمدة *${selectedPlan.durationLabelAr}* بنجاح.`,
             expLabel ? `📅 يسري اشتراكك حتى: ${expLabel}` : null,
+            importedShares.length ? `🤝 تمت إضافة ${importedShares.length} موعد مشترك قادم تلقائيًا إلى جدولك وتذكيراتك!` : null,
             '',
             'ابدأ الآن وأرسل موعدك هنا (نصًا أو رسالة صوتية أو صورة أو PDF) وسيسجّله الوكيل الذكي ويذكّرك به تلقائيًا بدون حد للمواعيد.',
             `🗓 لربط جدول مواعيدك الخاص بتقويم جوالك أو جهازك:\n${calUrls.connectUrl}`,
@@ -1245,7 +1329,7 @@ function createServer() {
             return res.redirect('/setup?error=' + encodeURIComponent('كلمتا المرور غير متطابقتين'));
         }
         db.setOwner(username, hashPassword(password));
-        createSession(res, username);
+        createSession(res, username, req);
         res.redirect('/dashboard');
     });
 
@@ -1258,19 +1342,29 @@ function createServer() {
     app.post('/login', (req, res) => {
         const owner = db.getOwner();
         if (!owner) return res.redirect('/setup');
+        const ip = extractClientInfo(req).ip || 'unknown';
+        const now = Date.now();
+        const rec = loginAttempts.get(ip);
+        if (rec && (now - rec.windowStart) < LOGIN_WINDOW_MS && rec.fails >= LOGIN_MAX_FAILS) {
+            return res.redirect('/login?error=' + encodeURIComponent('تم تجاوز عدد محاولات الدخول المسموحة مؤقتًا — حاول بعد 15 دقيقة'));
+        }
         const username = String(req.body.username || '').trim();
         const password = String(req.body.password || '');
         if (username === owner.username && verifyPassword(password, owner.password_hash)) {
-            createSession(res, username);
+            loginAttempts.delete(ip);
+            createSession(res, username, req);
             return res.redirect('/dashboard');
         }
+        const nextFails = (rec && (now - rec.windowStart) < LOGIN_WINDOW_MS) ? rec.fails + 1 : 1;
+        loginAttempts.set(ip, { fails: nextFails, windowStart: (rec && (now - rec.windowStart) < LOGIN_WINDOW_MS) ? rec.windowStart : now });
         res.redirect('/login?error=' + encodeURIComponent('اسم المستخدم أو كلمة المرور غير صحيحة'));
     });
 
     app.post('/logout', (req, res) => {
         const token = parseCookies(req)[SESSION_COOKIE];
         if (token) sessions.delete(token);
-        res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`);
+        const secureFlag = isHttpsRequest(req) ? '; Secure' : '';
+        res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax${secureFlag}; Max-Age=0`);
         res.redirect('/login');
     });
 
@@ -2015,6 +2109,18 @@ function createServer() {
     app.get('/api/appointments', requireAuth, (req, res) => {
         const jid = String(req.query.jid || '').trim();
         if (!jid) return res.status(400).json({ error: 'jid مطلوب' });
+        const allShares = db.getSharesByOwner(jid);
+        const sharesByAppt = new Map();
+        for (const s of allShares) {
+            const list = sharesByAppt.get(Number(s.appointment_id)) || [];
+            list.push({
+                name: s.recipient_name,
+                phone: s.recipient_phone,
+                status: s.status,
+                isSubscriber: Boolean(s.is_recipient_subscriber),
+            });
+            sharesByAppt.set(Number(s.appointment_id), list);
+        }
         const rows = db.listByChat(jid).map((r) => {
             const d = new Date(r.event_at);
             return {
@@ -2025,9 +2131,15 @@ function createServer() {
                 hijriLabel: dates.formatHijri(d) || '',
                 status: r.status,
                 nextReminderAt: r.next_reminder_at ? Number(r.next_reminder_at) : null,
+                sharedWith: sharesByAppt.get(Number(r.id)) || [],
             };
         });
-        res.json({ jid, display: jidToDisplay(jid), rows });
+        const linkedContacts = db.listLinkedContacts(jid).map((c) => ({
+            id: Number(c.id),
+            name: c.contact_name,
+            phone: c.contact_phone,
+        }));
+        res.json({ jid, display: jidToDisplay(jid), rows, linkedContacts });
     });
 
     app.use((req, res) => {

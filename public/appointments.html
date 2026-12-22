@@ -68,6 +68,15 @@
                 d.className = 'd';
                 d.textContent = r.eventLabel + (r.hijriLabel ? ' — ' + r.hijriLabel : '');
                 info.append(t, d);
+                if (Array.isArray(r.sharedWith) && r.sharedWith.length) {
+                    const sh = document.createElement('div');
+                    sh.className = 'muted';
+                    sh.style.fontSize = '12px';
+                    sh.style.marginTop = '4px';
+                    const names = r.sharedWith.map((x) => `${x.name || x.phone} (+${x.phone})`).join('، ');
+                    sh.textContent = (I18N.getLang() === 'en' ? 'Shared with: ' : 'مشارك مع: ') + names;
+                    info.append(sh);
+                }
                 const badge = document.createElement('span');
                 badge.className = 'badge ' + r.status;
                 badge.textContent = statusLabel(r.status);
