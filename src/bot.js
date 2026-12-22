@@ -14,6 +14,7 @@ const messenger = require('./messenger');
 const reminders = require('./reminders');
 const calendar = require('./calendar');
 const gcal = require('./gcal');
+const broadcasts = require('./broadcasts');
 const { config } = require('./config');
 
 const HELP_TEXT = [
@@ -755,6 +756,14 @@ function createClient() {
         whatsappState.lastError = null;
         console.log(`✅ البوت جاهز (${displayName} — ${whatsappState.account.phone || 'واتساب متصل'})`);
         emitStatus();
+
+        // Auto-deliver any new platform release updates once WhatsApp is ready
+        setTimeout(() => {
+            if (seq !== clientSeq || !whatsappState.connected) return;
+            broadcasts.processPendingReleaseBroadcasts().catch((err) => {
+                console.error('تعذر إرسال إشعارات التحديثات التلقائية:', err && err.message ? err.message : err);
+            });
+        }, 5000);
 
         if (sender.syncWhatsappProfileName && typeof currentClient.setDisplayName === 'function') {
             try {

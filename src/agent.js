@@ -5,6 +5,7 @@ const reminders = require('./reminders');
 const calendar = require('./calendar');
 const gcal = require('./gcal');
 const messenger = require('./messenger');
+const { getLatestRelease } = require('./releases');
 
 const FALLBACK_MODELS = [
     'gemini-3.5-flash-lite',
@@ -75,6 +76,7 @@ function buildSystemInstruction(subscriberName, senderName, customInstructions, 
     const linkedSummary = Array.isArray(linkedContacts) && linkedContacts.length
         ? linkedContacts.slice(0, 20).map((c) => `${c.contact_name} (+${c.contact_phone})`).join('، ')
         : '';
+    const latestRel = getLatestRelease();
     const lines = [
         `أنت الوكيل الذكي لمنصة «${senderName || 'مواعيد'}» لإدارة المواعيد والتذكيرات عبر واتساب.`,
         `الوقت والتاريخ الحالي (توقيت الرياض UTC+3): ${t.weekdayAr}، ${t.gregDate} الساعة ${t.timeStr}${t.hijri ? ` (الموافق هجريًا: ${t.hijri})` : ''}.`,
@@ -83,6 +85,7 @@ function buildSystemInstruction(subscriberName, senderName, customInstructions, 
         calUrls ? `رابط تنزيل ملف التقويم المباشر (.ics) المتوافق مع هونر وأندرويد وجميع التقويمات: ${calUrls.downloadUrl}` : null,
         calUrls ? `رابط الاشتراك التلقائي (.ics): ${calUrls.icsUrl}` : null,
         linkedSummary ? `الأرقام والأشخاص المرتبطون حاليًا بهذا المشترك لمشاركة المواعيد: ${linkedSummary}.` : 'لا توجد أرقام مرتبطة محفوظة لهذا المشترك بعد.',
+        latestRel ? `آخر تحديث للمنصة (${latestRel.version}): ${latestRel.title}. إذا سأل المشترك «وش آخر التحديثات؟» أو «وش الجديد؟» اشرح له المزايا الجديدة بحماس ولطف.` : null,
         '',
         'قدراتك ومسؤولياتك:',
         '1. تفهم الرسائل النصية (العربية العامية والفصحى والإنجليزية)، والرسائل الصوتية، والصور (تذاكر، بطاقات مواعيد، تقاويم، لقطات شاشة)، وملفات PDF.',

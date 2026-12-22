@@ -230,6 +230,28 @@ function init() {
         CREATE INDEX IF NOT EXISTS idx_shares_appt ON appointment_shares(appointment_id);
         CREATE INDEX IF NOT EXISTS idx_shares_recipient ON appointment_shares(recipient_jid, created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_shares_owner ON appointment_shares(owner_jid, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS broadcasts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            release_key TEXT UNIQUE,
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_by TEXT NOT NULL DEFAULT 'system',
+            target_mode TEXT NOT NULL DEFAULT 'active',
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_broadcasts_created ON broadcasts(created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS broadcast_deliveries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            broadcast_id INTEGER NOT NULL,
+            chat_jid TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('sent', 'failed')),
+            error TEXT NOT NULL DEFAULT '',
+            sent_at INTEGER NOT NULL,
+            UNIQUE(broadcast_id, chat_jid)
+        );
+        CREATE INDEX IF NOT EXISTS idx_bcast_deliv_bid ON broadcast_deliveries(broadcast_id, status);
     `);
 }
 
@@ -1503,6 +1525,150 @@ function setShareRecipientAppointmentId(shareId, recipientAppointmentId) {
         .run(recipientAppointmentId != null ? Number(recipientAppointmentId) : null, Date.now(), Number(shareId));
 }
 
+function defaultBroadcastSettings() {
+    return {
+        autoAnnounceUpdates: true,
+        delayMs: 1800,
+    };
+}
+
+function getBroadcastSettings() {
+    const def = defaultBroadcastSettings();
+    const raw = getSetting('broadcast_settings');
+    if (!raw) return def;
+    try {
+        const p = JSON.parse(raw);
+        return {
+            autoAnnounceUpdates: p.autoAnnounceUpdates !== undefined ? Boolean(p.autoAnnounceUpdates) : def.autoAnnounceUpdates,
+            delayMs: Math.min(10000, Math.max(500, parseInt(p.delayMs, 10) || def.delayMs)),
+        };
+    } catch {
+        return def;
+    }
+}
+
+function saveBroadcastSettings(settings) {
+    const cur = getBroadcastSettings();
+    const next = {
+        autoAnnounceUpdates: settings.autoAnnounceUpdates !== undefined ? Boolean(settings.autoAnnounceUpdates) : cur.autoAnnounceUpdates,
+        delayMs: settings.delayMs !== undefined
+            ? Math.min(10000, Math.max(500, parseInt(settings.delayMs, 10) || cur.delayMs))
+            : cur.delayMs,
+    };
+    setSetting('broadcast_settings', JSON.stringify(next));
+    return getBroadcastSettings();
+}
+
+function ensureReleaseBroadcast({ releaseKey, title, message }) {
+    const cleanKey = String(releaseKey || '').trim().slice(0, 80);
+    if (!cleanKey) return null;
+    const existing = db.prepare('SELECT * FROM broadcasts WHERE release_key = ?').get(cleanKey);
+    if (existing) {
+        return { created: false, broadcast: existing };
+    }
+    const now = Date.now();
+    const res = db.prepare(`
+        INSERT INTO broadcasts (release_key, title, message, created_by, target_mode, created_at)
+        VALUES (?, ?, ?, 'system', 'active', ?)
+    `).run(
+        cleanKey,
+        String(title || cleanKey).trim().slice(0, 160),
+        String(message || '').trim().slice(0, 4000),
+        now,
+    );
+    return {
+        created: true,
+        broadcast: db.prepare('SELECT * FROM broadcasts WHERE id = ?').get(Number(res.lastInsertRowid)),
+    };
+}
+
+function createManualBroadcast({ title, message, targetMode = 'active', createdBy = 'admin' }) {
+    const now = Date.now();
+    const res = db.prepare(`
+        INSERT INTO broadcasts (release_key, title, message, created_by, target_mode, created_at)
+        VALUES (NULL, ?, ?, ?, ?, ?)
+    `).run(
+        String(title || 'تحديث جديد').trim().slice(0, 160),
+        String(message || '').trim().slice(0, 4000),
+        String(createdBy || 'admin').trim().slice(0, 60),
+        targetMode === 'all' ? 'all' : 'active',
+        now,
+    );
+    return db.prepare('SELECT * FROM broadcasts WHERE id = ?').get(Number(res.lastInsertRowid));
+}
+
+function getBroadcastById(id) {
+    return db.prepare('SELECT * FROM broadcasts WHERE id = ?').get(Number(id)) || null;
+}
+
+function getPendingRecipientsForBroadcast(broadcast, nowMs = Date.now()) {
+    if (!broadcast) return [];
+    const contacts = getContacts();
+    const sentRows = db.prepare("SELECT chat_jid FROM broadcast_deliveries WHERE broadcast_id = ? AND status = 'sent'")
+        .all(Number(broadcast.id));
+    const sentSet = new Set(sentRows.map((r) => r.chat_jid));
+    const isAutoRelease = Boolean(broadcast.release_key);
+    const activeOnly = broadcast.target_mode !== 'all';
+
+    return contacts.filter((c) => {
+        if (!c || !c.jid || sentSet.has(c.jid)) return false;
+        if (activeOnly && c.subscription_expires_at != null && nowMs > Number(c.subscription_expires_at)) {
+            return false;
+        }
+        if (isAutoRelease && c.subscription_started_at != null && Number(c.subscription_started_at) > (Number(broadcast.created_at) + 5000)) {
+            return false;
+        }
+        return true;
+    });
+}
+
+function recordBroadcastDelivery(broadcastId, chatJid, status, error = '') {
+    const safeStatus = status === 'sent' ? 'sent' : 'failed';
+    db.prepare(`
+        INSERT INTO broadcast_deliveries (broadcast_id, chat_jid, status, error, sent_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(broadcast_id, chat_jid) DO UPDATE SET
+            status = excluded.status,
+            error = excluded.error,
+            sent_at = excluded.sent_at
+    `).run(
+        Number(broadcastId),
+        String(chatJid || ''),
+        safeStatus,
+        String(error || '').slice(0, 260),
+        Date.now(),
+    );
+}
+
+function listBroadcasts(limit = 30) {
+    const safeLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 30));
+    const rows = db.prepare('SELECT * FROM broadcasts ORDER BY created_at DESC, id DESC LIMIT ?').all(safeLimit);
+    const statsRows = db.prepare(`
+        SELECT broadcast_id,
+            SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) AS sent_count,
+            SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_count
+        FROM broadcast_deliveries
+        GROUP BY broadcast_id
+    `).all();
+    const statsMap = new Map(statsRows.map((r) => [Number(r.broadcast_id), r]));
+    return rows.map((r) => {
+        const st = statsMap.get(Number(r.id)) || { sent_count: 0, failed_count: 0 };
+        const pendingCount = getPendingRecipientsForBroadcast(r).length;
+        return {
+            id: Number(r.id),
+            releaseKey: r.release_key || '',
+            title: r.title,
+            message: r.message,
+            createdBy: r.created_by || 'system',
+            targetMode: r.target_mode || 'active',
+            createdAt: Number(r.created_at || 0),
+            sentCount: Number(st.sent_count || 0),
+            failedCount: Number(st.failed_count || 0),
+            pendingCount,
+        };
+    });
+}
+
 module.exports = {
     init, addAppointment, listActive, getById, cancel, cancelAllForChat, updateAppointment, setAppointmentGoogleEventId, dueReminders, updateReminder, markPast,
     addChatMessage, getChatHistory, clearChatHistory,
@@ -1512,6 +1678,8 @@ module.exports = {
     createAppointmentShare, getSharesByAppointment, getSharesByOwner, countSharesForAppointment, countOwnerSharesSince,
     isRecipientOptedOut, markRecipientOptedOut, getActiveGuestSharesForRecipient, incrementGuestReplyCount,
     getPendingUpcomingSharesForNewSubscriber, setShareRecipientAppointmentId,
+    getBroadcastSettings, saveBroadcastSettings, ensureReleaseBroadcast, createManualBroadcast,
+    getBroadcastById, getPendingRecipientsForBroadcast, recordBroadcastDelivery, listBroadcasts,
     getSetting, setSetting, deleteSetting,
     defaultPlan, getPlan, savePlan,
     listSubscriptionPlans, getSubscriptionPlan, createSubscriptionPlan, updateSubscriptionPlan, deleteSubscriptionPlan, defaultSeedPlans,

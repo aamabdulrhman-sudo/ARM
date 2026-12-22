@@ -10,6 +10,7 @@ const agent = require('./agent');
 const calendar = require('./calendar');
 const gcal = require('./gcal');
 const reminders = require('./reminders');
+const broadcasts = require('./broadcasts');
 const { config } = require('./config');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -1701,6 +1702,89 @@ function createServer() {
                 errorEn: `AI Agent test failed: ${err && err.message ? err.message : 'Unknown error'}`,
             });
         }
+    });
+
+    app.get('/api/admin/broadcasts', requireAuth, (req, res) => {
+        try { broadcasts.syncReleases(); } catch {}
+        const contacts = db.getContacts();
+        const now = Date.now();
+        const activeCount = contacts.filter((c) => c.subscription_expires_at == null || now <= Number(c.subscription_expires_at)).length;
+        res.json({
+            settings: db.getBroadcastSettings(),
+            processing: broadcasts.isProcessing(),
+            whatsappConnected: bot.getStatus().connected || messenger.isMetaEnabled(),
+            activeSubscriberCount: activeCount,
+            totalSubscriberCount: contacts.length,
+            rows: db.listBroadcasts(30),
+        });
+    });
+
+    app.put('/api/admin/broadcasts/settings', requireAuth, (req, res) => {
+        const body = req.body || {};
+        const saved = db.saveBroadcastSettings({
+            autoAnnounceUpdates: Boolean(body.autoAnnounceUpdates),
+        });
+        res.json({ ok: true, settings: saved });
+    });
+
+    app.post('/api/admin/broadcasts/send', requireAuth, (req, res) => {
+        const body = req.body || {};
+        const title = String(body.title || '').trim().slice(0, 160);
+        const message = String(body.message || '').trim().slice(0, 4000);
+        const targetMode = body.targetMode === 'all' ? 'all' : 'active';
+        if (title.length < 2) {
+            return res.status(400).json({
+                error: 'يرجى إدخال عنوان التحديث (حرفين على الأقل)',
+                errorEn: 'Please enter an update title (at least 2 characters)',
+            });
+        }
+        if (message.length < 5) {
+            return res.status(400).json({
+                error: 'يرجى كتابة نص رسالة التحديث (5 أحرف على الأقل)',
+                errorEn: 'Please enter the update message (at least 5 characters)',
+            });
+        }
+        const wa = bot.getStatus();
+        if (!wa.connected && !messenger.isMetaEnabled()) {
+            return res.status(503).json({
+                error: 'واتساب غير متصل حاليًا — اربط واتساب أولًا لإرسال التحديث للعملاء',
+                errorEn: 'WhatsApp is disconnected — connect WhatsApp first to send updates',
+            });
+        }
+        const { broadcast, pendingCount } = broadcasts.createAndDeliverManual({
+            title,
+            message,
+            targetMode,
+            createdBy: req.session.username || 'admin',
+        });
+        res.status(201).json({
+            ok: true,
+            broadcastId: Number(broadcast.id),
+            pendingCount,
+        });
+    });
+
+    app.post('/api/admin/broadcasts/:id/retry', requireAuth, (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (!Number.isFinite(id)) return res.status(400).json({ error: 'معرّف التحديث غير صحيح' });
+        const b = db.getBroadcastById(id);
+        if (!b) return res.status(404).json({ error: 'التحديث غير موجود' });
+        const wa = bot.getStatus();
+        if (!wa.connected && !messenger.isMetaEnabled()) {
+            return res.status(503).json({
+                error: 'واتساب غير متصل حاليًا — اربط واتساب أولًا',
+                errorEn: 'WhatsApp is disconnected — connect WhatsApp first',
+            });
+        }
+        const pendingCount = db.getPendingRecipientsForBroadcast(b).length;
+        if (pendingCount > 0) {
+            setImmediate(() => {
+                broadcasts.deliverBroadcast(id).catch((err) => {
+                    console.error(`❌ تعذر إعادة إرسال التحديث #${id}:`, err && err.message ? err.message : err);
+                });
+            });
+        }
+        res.json({ ok: true, broadcastId: id, pendingCount });
     });
 
     app.get('/api/admin/google-calendar', requireAuth, (req, res) => {

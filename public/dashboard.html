@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>لوحة المشرف — مواعيد</title>
-    <link rel="stylesheet" href="/style.css?v=20261221f">
-    <script src="/i18n.js?v=20261221f"></script>
+    <link rel="stylesheet" href="/style.css?v=20261222b">
+    <script src="/i18n.js?v=20261222b"></script>
 </head>
 <body>
     <header class="topbar">
@@ -54,6 +54,9 @@
                 <span class="tab-dot" id="dotGcal"></span>
                 <span data-i18n="tabCalendar">مزامنة التقويم</span>
             </button>
+            <button type="button" class="dash-tab" data-dash-tab="updates" role="tab" aria-selected="false">
+                <span data-i18n="tabUpdates">إشعارات التحديثات</span>
+            </button>
         </div>
 
         <!-- تبويب 1: المشتركين -->
@@ -62,6 +65,62 @@
                 <h2 data-i18n="contactsTitle">الأرقام المسجلة</h2>
                 <p class="muted" data-i18n="contactsSub">اضغط على أي رقم لعرض مواعيده. تُضاف الأرقام هنا فقط بعد تأكيد الاشتراك عبر رمز واتساب، ولا يرسل البوت رسائل لغير المسجلين.</p>
                 <div id="tableWrap" style="overflow-x:auto;"></div>
+            </div>
+        </section>
+
+        <!-- تبويب 7: إشعارات التحديثات للمشتركين -->
+        <section class="dash-panel" id="panel-updates">
+            <div class="card">
+                <div class="wa-header">
+                    <div>
+                        <h2 data-i18n="updatesTitle">إشعارات التحديثات للعملاء</h2>
+                        <div class="muted" data-i18n="updatesSub">إرسال أي تحديث أو ميزة جديدة تلقائيًا وفوريًا لجميع المشتركين عبر واتساب (مرة واحدة لكل عميل بدون تكرار وبفاصل زمني آمن).</div>
+                    </div>
+                    <span class="badge active" id="updatesSubCountBadge">—</span>
+                </div>
+
+                <div class="sp-section">
+                    <label class="checkbox-row" style="margin-top:0;">
+                        <input type="checkbox" id="autoAnnounceUpdatesToggle" checked>
+                        <span data-i18n="updatesAutoLabel">إرسال إشعار تلقائي لكل مشترك نشط فور إطلاق أي تحديث جديد في المنصة (موصى به)</span>
+                    </label>
+                    <div class="secret-hint" style="margin-top:6px;" data-i18n="updatesAutoHint">عند رفع أي إصدار جديد في ملف src/releases.js وإعادة تشغيل البوت، يتأكد النظام من وصول رسالة التحديث لكل مشترك لم يستلمها بعد تلقائيًا.</div>
+                    <div class="success-box" id="updatesToggleOk" style="display:none; margin-top:10px;"></div>
+                </div>
+
+                <div class="sp-section">
+                    <h3 style="margin:0 0 10px; font-size:16px;" data-i18n="updatesSendHeading">إرسال إشعار تحديث يدوي لجميع العملاء</h3>
+                    <form id="broadcastForm">
+                        <div class="sp-grid-2">
+                            <div>
+                                <label for="bcastTitle" style="margin-top:0;" data-i18n="updatesFieldTitle">عنوان التحديث</label>
+                                <input type="text" id="bcastTitle" maxlength="160" data-i18n-placeholder="updatesFieldTitlePh" placeholder="مثال: ميزة جديدة في منصة مواعيد" required>
+                            </div>
+                            <div>
+                                <label for="bcastTarget" style="margin-top:0;" data-i18n="updatesFieldTarget">الفئة المستهدفة</label>
+                                <select id="bcastTarget">
+                                    <option value="active" data-i18n="updatesTargetActive">المشتركون النشطون فقط</option>
+                                    <option value="all" data-i18n="updatesTargetAll">جميع الأرقام المسجلة</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div style="margin-top:10px;">
+                            <label for="bcastMessage" data-i18n="updatesFieldMsg">نص رسالة التحديث (واتساب)</label>
+                            <textarea id="bcastMessage" rows="5" maxlength="4000" data-i18n-placeholder="updatesFieldMsgPh" placeholder="اكتب تفاصيل التحديث الجديد للمشتركين…" required></textarea>
+                        </div>
+                        <div class="error-box" id="bcastError" style="display:none; margin-top:10px;"></div>
+                        <div class="success-box" id="bcastSuccess" style="display:none; margin-top:10px;"></div>
+                        <div class="wa-actions" style="margin-top:12px;">
+                            <button type="submit" class="btn btn-sm" id="bcastSendBtn" data-i18n="updatesSendBtn">إرسال التحديث لجميع المشتركين</button>
+                            <button type="button" class="btn btn-sm btn-outline" id="bcastRefreshBtn" data-i18n="logsRefresh">تحديث</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="sp-orders-divider">
+                    <h3 style="margin:0 0 10px; font-size:16px;" data-i18n="updatesHistoryTitle">سجل التحديثات المرسلة</h3>
+                    <div id="broadcastsWrap" style="overflow-x:auto;"></div>
+                </div>
             </div>
         </section>
 
@@ -1925,12 +1984,181 @@
             }
         });
 
+        let lastBroadcastsData = null;
+
+        function renderBroadcasts(data) {
+            if (!data) return;
+            lastBroadcastsData = data;
+            const toggle = document.getElementById('autoAnnounceUpdatesToggle');
+            if (toggle && data.settings) {
+                toggle.checked = Boolean(data.settings.autoAnnounceUpdates);
+            }
+            const badge = document.getElementById('updatesSubCountBadge');
+            if (badge) {
+                badge.textContent = I18N.t('updatesActiveBadge', {
+                    active: data.activeSubscriberCount || 0,
+                    total: data.totalSubscriberCount || 0,
+                });
+            }
+            const wrap = document.getElementById('broadcastsWrap');
+            if (!wrap) return;
+            const rows = Array.isArray(data.rows) ? data.rows : [];
+            if (!rows.length) {
+                wrap.innerHTML = '<div class="empty">' + I18N.t('updatesEmpty') + '</div>';
+                return;
+            }
+            const table = document.createElement('table');
+            table.className = 'table';
+            const thead = document.createElement('thead');
+            const hr = document.createElement('tr');
+            for (const key of ['spColOrderTime', 'updatesColTitle', 'updatesColType', 'updatesColStats', 'colAction']) {
+                const th = document.createElement('th');
+                th.textContent = I18N.t(key);
+                hr.appendChild(th);
+            }
+            thead.appendChild(hr);
+            table.appendChild(thead);
+
+            const tbody = document.createElement('tbody');
+            for (const r of rows) {
+                const tr = document.createElement('tr');
+                const tdTime = document.createElement('td');
+                tdTime.textContent = r.createdAt ? new Date(r.createdAt).toLocaleString(I18N.getLang() === 'en' ? 'en-GB' : 'ar-SA') : '—';
+
+                const tdTitle = document.createElement('td');
+                const strong = document.createElement('div');
+                strong.style.fontWeight = '700';
+                strong.textContent = r.title;
+                const preview = document.createElement('div');
+                preview.className = 'muted';
+                preview.style.fontSize = '12px';
+                preview.style.marginTop = '2px';
+                preview.textContent = String(r.message || '').slice(0, 95) + (String(r.message || '').length > 95 ? '…' : '');
+                tdTitle.append(strong, preview);
+
+                const tdType = document.createElement('td');
+                const typeBadge = document.createElement('span');
+                typeBadge.className = 'badge ' + (r.releaseKey ? 'active' : 'past');
+                typeBadge.textContent = r.releaseKey ? (I18N.t('updatesTypeAuto') + ' (' + r.releaseKey + ')') : I18N.t('updatesTypeManual');
+                tdType.appendChild(typeBadge);
+
+                const tdStats = document.createElement('td');
+                tdStats.textContent = I18N.t('updatesStatsFmt', {
+                    sent: r.sentCount || 0,
+                    failed: r.failedCount || 0,
+                    pending: r.pendingCount || 0,
+                });
+
+                const tdAct = document.createElement('td');
+                if (r.pendingCount > 0) {
+                    const retryBtn = document.createElement('button');
+                    retryBtn.type = 'button';
+                    retryBtn.className = 'btn btn-sm btn-outline';
+                    retryBtn.textContent = I18N.t('updatesRetryBtn', { count: r.pendingCount });
+                    retryBtn.onclick = async () => {
+                        retryBtn.disabled = true;
+                        try {
+                            const res = await fetch('/api/admin/broadcasts/' + r.id + '/retry', { method: 'POST' });
+                            const d = await res.json().catch(() => ({}));
+                            if (!res.ok) throw new Error(apiErr(d, 'Retry failed'));
+                            setTimeout(loadBroadcasts, 1500);
+                        } catch (err) {
+                            alert(err.message);
+                        } finally {
+                            retryBtn.disabled = false;
+                        }
+                    };
+                    tdAct.appendChild(retryBtn);
+                } else {
+                    const done = document.createElement('span');
+                    done.className = 'badge active';
+                    done.textContent = I18N.t('updatesDoneBadge');
+                    tdAct.appendChild(done);
+                }
+
+                tr.append(tdTime, tdTitle, tdType, tdStats, tdAct);
+                tbody.appendChild(tr);
+            }
+            table.appendChild(tbody);
+            wrap.innerHTML = '';
+            wrap.appendChild(table);
+        }
+
+        function loadBroadcasts() {
+            fetch('/api/admin/broadcasts')
+                .then((r) => (r.ok ? r.json() : null))
+                .then((data) => { if (data) renderBroadcasts(data); })
+                .catch(() => {});
+        }
+
+        const autoToggleEl = document.getElementById('autoAnnounceUpdatesToggle');
+        if (autoToggleEl) {
+            autoToggleEl.addEventListener('change', async () => {
+                const okBox = document.getElementById('updatesToggleOk');
+                okBox.style.display = 'none';
+                try {
+                    const res = await fetch('/api/admin/broadcasts/settings', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ autoAnnounceUpdates: autoToggleEl.checked }),
+                    });
+                    if (res.ok) {
+                        okBox.textContent = I18N.t('updatesSettingSaved');
+                        okBox.style.display = 'block';
+                    }
+                } catch {}
+            });
+        }
+
+        const bcastRefreshBtn = document.getElementById('bcastRefreshBtn');
+        if (bcastRefreshBtn) bcastRefreshBtn.addEventListener('click', loadBroadcasts);
+
+        const broadcastFormEl = document.getElementById('broadcastForm');
+        if (broadcastFormEl) {
+            broadcastFormEl.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const btn = document.getElementById('bcastSendBtn');
+                const errBox = document.getElementById('bcastError');
+                const okBox = document.getElementById('bcastSuccess');
+                errBox.style.display = 'none';
+                okBox.style.display = 'none';
+                btn.disabled = true;
+                btn.textContent = I18N.t('updatesSending');
+                try {
+                    const res = await fetch('/api/admin/broadcasts/send', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            title: document.getElementById('bcastTitle').value.trim(),
+                            message: document.getElementById('bcastMessage').value.trim(),
+                            targetMode: document.getElementById('bcastTarget').value,
+                        }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(apiErr(data, 'Failed to send update'));
+                    okBox.textContent = I18N.t('updatesQueuedOk', { count: data.pendingCount || 0 });
+                    okBox.style.display = 'block';
+                    document.getElementById('bcastTitle').value = '';
+                    document.getElementById('bcastMessage').value = '';
+                    loadBroadcasts();
+                    setTimeout(loadBroadcasts, 3500);
+                } catch (err) {
+                    errBox.textContent = err.message;
+                    errBox.style.display = 'block';
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = I18N.t('updatesSendBtn');
+                }
+            });
+        }
+
         I18N.onChange(() => {
             if (lastStatus) renderWhatsApp(lastStatus);
             if (lastContacts) renderContacts(lastContacts, lastOwner);
             if (lastStreamPay) renderStreamPay(lastStreamPay);
             if (lastAgent) renderAgent(lastAgent);
             if (lastGcal) renderGcal(lastGcal);
+            if (lastBroadcastsData) renderBroadcasts(lastBroadcastsData);
             renderPlansAdmin(lastPlansList);
             renderPayOrders(lastPayOrders);
             renderPromos(lastPromos);
@@ -1945,6 +2173,7 @@
         loadStreamPay();
         loadPayOrders();
         loadContacts();
+        loadBroadcasts();
         connectStream();
     </script>
 </body>
