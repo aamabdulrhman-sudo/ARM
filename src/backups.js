@@ -87,7 +87,6 @@ function buildAuthUrl(username, req = null) {
         scope: SCOPES,
         access_type: 'offline',
         prompt: 'consent',
-        include_granted_scopes: 'true',
         state,
     });
     return `${GOOGLE_AUTH_URL}?${params.toString()}`;
@@ -113,6 +112,10 @@ async function exchangeCode(code, req = null) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.access_token) {
         throw new Error(`Google OAuth error ${res.status}: ${data.error_description || data.error || 'failed'}`);
+    }
+    const grantedScopes = String(data.scope || '');
+    if (grantedScopes && !grantedScopes.includes('drive.file') && !grantedScopes.includes('auth/drive')) {
+        throw new Error('لم يتم منح صلاحية Google Drive — يرجى إعادة الضغط على «ربط Google Drive الآن» وتحديد مربع صلاحية Google Drive (أو «تحديد الكل») في شاشة موافقة Google ثم الضغط على «متابعة».');
     }
     const expiresAt = Date.now() + Math.max(60, Number(data.expires_in || 3600) - 60) * 1000;
     let email = '';
