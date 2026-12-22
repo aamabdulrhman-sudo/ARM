@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>لوحة المشرف — مواعيد</title>
-    <link rel="stylesheet" href="/style.css?v=20261222b">
-    <script src="/i18n.js?v=20261222b"></script>
+    <link rel="stylesheet" href="/style.css?v=20261222c">
+    <script src="/i18n.js?v=20261222c"></script>
 </head>
 <body>
     <header class="topbar">
@@ -56,6 +56,10 @@
             </button>
             <button type="button" class="dash-tab" data-dash-tab="updates" role="tab" aria-selected="false">
                 <span data-i18n="tabUpdates">إشعارات التحديثات</span>
+            </button>
+            <button type="button" class="dash-tab" data-dash-tab="backups" role="tab" aria-selected="false">
+                <span class="tab-dot" id="dotBackups"></span>
+                <span data-i18n="tabBackups">النسخ الاحتياطي</span>
             </button>
         </div>
 
@@ -752,6 +756,125 @@
                         <button type="submit" class="btn btn-sm" id="gcalSaveBtn" data-i18n="gcalSaveBtn">حفظ إعدادات المزامنة الفورية</button>
                     </div>
                 </form>
+            </div>
+        </section>
+        <!-- تبويب 8: النسخ الاحتياطي اللحظي على Google Drive -->
+        <section class="dash-panel" id="panel-backups">
+            <div class="card">
+                <div class="wa-header">
+                    <div>
+                        <h2 data-i18n="bkTitle">النسخ الاحتياطي اللحظي التلقائي (Google Drive)</h2>
+                        <div class="muted" data-i18n="bkSub">يرفع نسخة مضغوطة (.db.gz) وسليمة 100% من قاعدة البيانات تلقائيًا إلى Google Drive بعد كل تغيير خلال ثوانٍ، مع أرشيف يومي لآخر 30 يومًا واستعادة بضغطة زر.</div>
+                    </div>
+                    <span class="badge past" id="bkStatusBadge" data-i18n="bkNotConnected">غير مربوط</span>
+                </div>
+
+                <div class="error-box" id="bkFlashErr" style="display:none; margin-bottom:12px;"></div>
+                <div class="success-box" id="bkFlashOk" style="display:none; margin-bottom:12px;"></div>
+
+                <!-- حالة الربط -->
+                <div class="sp-section" id="bkConnectedBox" style="display:none; border-color:var(--brand); background:var(--brand-soft);">
+                    <div class="sp-section-head">
+                        <span class="sp-step-num">☁️</span>
+                        <div>
+                            <div class="sp-section-title" id="bkConnectedEmail">متصل بـ Google Drive</div>
+                            <div class="sp-section-sub" id="bkConnectedMeta">—</div>
+                        </div>
+                    </div>
+                    <div class="wa-actions" style="flex-wrap:wrap;">
+                        <button type="button" class="btn btn-sm" id="bkRunNowBtn" data-i18n="bkRunNowBtn">نسخ احتياطي فوري الآن</button>
+                        <a class="btn btn-sm btn-outline" id="bkDriveFolderLink" href="#" target="_blank" rel="noopener" style="display:none;" data-i18n="bkOpenFolderBtn">فتح مجلد النسخ في Drive</a>
+                        <a class="btn btn-sm btn-outline" href="/api/admin/backups/download" data-i18n="bkDownloadLocalBtn">تحميل نسخة مضغوطة (.db.gz)</a>
+                        <button type="button" class="btn btn-sm btn-danger" id="bkDisconnectBtn" data-i18n="bkDisconnectBtn">فصل Google Drive</button>
+                    </div>
+                </div>
+
+                <div class="sp-section" id="bkConnectBox">
+                    <div class="sp-section-head">
+                        <span class="sp-step-num">1</span>
+                        <div>
+                            <div class="sp-section-title" data-i18n="bkStep1Title">ربط حساب Google Drive للنسخ اللحظي</div>
+                            <div class="sp-section-sub" data-i18n="bkStep1Sub">في نفس مشروع Google Cloud Console فعّل «Google Drive API» وأضف رابط إعادة التوجيه أدناه في Authorized Redirect URIs ثم اضغط زر الربط:</div>
+                        </div>
+                    </div>
+                    <div class="webhook-url-box" style="margin-bottom:12px;">
+                        <code id="bkRedirectDisplay">—</code>
+                        <button type="button" class="btn btn-sm btn-outline" id="copyBkRedirectBtn" data-i18n="spCopyWebhookBtn">نسخ الرابط</button>
+                    </div>
+                    <div class="muted" id="bkCredsNote" style="font-size:13px; margin-bottom:12px;"></div>
+                    <div class="wa-actions" style="flex-wrap:wrap;">
+                        <a class="btn btn-sm" id="bkConnectBtn" href="/api/admin/backups/gdrive/connect" data-i18n="bkConnectBtn">ربط Google Drive الآن</a>
+                        <a class="btn btn-sm btn-outline" href="/api/admin/backups/download" data-i18n="bkDownloadLocalBtn">تحميل نسخة مضغوطة (.db.gz)</a>
+                    </div>
+                </div>
+
+                <!-- إعدادات النسخ اللحظي -->
+                <form id="bkSettingsForm" class="sp-section">
+                    <div class="sp-section-head">
+                        <span class="sp-step-num">2</span>
+                        <div>
+                            <div class="sp-section-title" data-i18n="bkSettingsTitle">إعدادات النسخ اللحظي التلقائي</div>
+                            <div class="sp-section-sub" data-i18n="bkSettingsSub">تُضغط النسخة تلقائيًا بصيغة GZIP (بدون تشفير حاليًا) وتُرفع بعد كل تغيير مع الاحتفاظ بأرشيف يومي.</div>
+                        </div>
+                    </div>
+                    <label class="checkbox-row" style="margin-top:0;">
+                        <input type="checkbox" id="bkEnabledToggle" checked>
+                        <span data-i18n="bkEnableLabel">تفعيل النسخ اللحظي التلقائي فور أي تعديل على المواعيد أو المشتركين أو المدفوعات</span>
+                    </label>
+                    <div class="sp-grid-2" style="margin-top:12px;">
+                        <div>
+                            <label for="bkFolderName" data-i18n="bkFolderLabel">اسم المجلد في Google Drive</label>
+                            <input type="text" id="bkFolderName" maxlength="80" placeholder="Mawaid Backups" required>
+                        </div>
+                        <div>
+                            <label for="bkDebounceSec" data-i18n="bkDebounceLabel">مهلة تجميع التغييرات بالثواني (النسخ اللحظي)</label>
+                            <input type="number" id="bkDebounceSec" min="5" max="300" value="15" required>
+                        </div>
+                    </div>
+                    <div class="sp-grid-2" style="margin-top:10px;">
+                        <div>
+                            <label for="bkRetentionDays" data-i18n="bkRetentionLabel">مدة حفظ الأرشيف اليومي (بالأيام)</label>
+                            <input type="number" id="bkRetentionDays" min="3" max="365" value="30" required>
+                        </div>
+                    </div>
+                    <details style="margin-top:12px;">
+                        <summary style="cursor:pointer; font-weight:600; font-size:13.5px; color:var(--text-muted);" data-i18n="bkCustomOAuthTitle">مفاتيح Google OAuth مخصصة (اختياري — يستخدم مفاتيح تقويم Google تلقائيًا إذا تُركت فارغة)</summary>
+                        <div class="sp-grid-2" style="margin-top:10px;">
+                            <div>
+                                <label for="bkClientId" data-i18n="gcalClientIdLabel">Google Client ID</label>
+                                <input type="text" id="bkClientId" dir="ltr" placeholder="xxxx.apps.googleusercontent.com">
+                            </div>
+                            <div>
+                                <label for="bkClientSecret" data-i18n="gcalClientSecretLabel">Google Client Secret</label>
+                                <input type="password" id="bkClientSecret" dir="ltr" placeholder="GOCSPX-..." autocomplete="new-password">
+                            </div>
+                        </div>
+                    </details>
+                    <div class="error-box" id="bkSetErr" style="display:none; margin-top:10px;"></div>
+                    <div class="success-box" id="bkSetOk" style="display:none; margin-top:10px;"></div>
+                    <div class="wa-actions" style="margin-top:12px;">
+                        <button type="submit" class="btn btn-sm" id="bkSaveBtn" data-i18n="spSaveBtn">حفظ الإعدادات</button>
+                    </div>
+                </form>
+
+                <!-- النسخ المتوفرة على Google Drive والاستعادة -->
+                <div class="sp-orders-divider">
+                    <div class="wa-header" style="margin-bottom:10px;">
+                        <h3 style="margin:0; font-size:16px;" data-i18n="bkFilesTitle">النسخ المحفوظة في Google Drive</h3>
+                        <button type="button" class="btn btn-sm btn-outline" id="bkRefreshBtn" data-i18n="logsRefresh">تحديث</button>
+                    </div>
+                    <div id="bkFilesWrap" style="overflow-x:auto;"></div>
+                </div>
+
+                <!-- استعادة من ملف محلي -->
+                <div class="sp-orders-divider">
+                    <h3 style="margin:0 0 6px; font-size:16px;" data-i18n="bkUploadTitle">استعادة من ملف محلي (.db أو .db.gz)</h3>
+                    <p class="muted" style="margin:0 0 10px; font-size:13px;" data-i18n="bkUploadSub">في حال نقلت المنصة لسيرفر جديد، يمكنك رفع ملف النسخة الاحتياطية هنا وسيتم فحص سلامته واستعادته تلقائيًا (مع حفظ نسخة أمان قبل الاستبدال).</p>
+                    <div class="wa-actions" style="align-items:center; flex-wrap:wrap;">
+                        <input type="file" id="bkUploadFile" accept=".gz,.db" style="max-width:320px;">
+                        <button type="button" class="btn btn-sm btn-danger" id="bkUploadRestoreBtn" data-i18n="bkUploadRestoreBtn">استعادة من الملف المحدد</button>
+                    </div>
+                </div>
             </div>
         </section>
         <div class="footer-note" data-i18n="footerAdmin">مواعيد — لوحة الإدارة</div>
@@ -2152,6 +2275,310 @@
             });
         }
 
+        let lastBackupsData = null;
+
+        function fmtBytes(n) {
+            const bytes = Number(n || 0);
+            if (bytes <= 0) return '—';
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+        }
+
+        function renderBackups(data) {
+            if (!data || !data.status) return;
+            lastBackupsData = data;
+            const s = data.status;
+
+            const badge = document.getElementById('bkStatusBadge');
+            const dot = document.getElementById('dotBackups');
+            if (s.connected) {
+                badge.className = 'badge ' + (s.lastBackupError ? 'cancelled' : 'active');
+                badge.textContent = s.syncing
+                    ? I18N.t('bkSyncingNow')
+                    : (s.enabled ? I18N.t('bkConnectedLive') : I18N.t('bkConnectedPaused'));
+                if (dot) dot.classList.toggle('ok', !s.lastBackupError);
+            } else {
+                badge.className = 'badge past';
+                badge.textContent = I18N.t('bkNotConnected');
+                if (dot) dot.classList.remove('ok');
+            }
+
+            document.getElementById('bkRedirectDisplay').textContent = s.redirectUri || (window.location.origin + '/api/google-drive/callback');
+            document.getElementById('bkConnectedBox').style.display = s.connected ? 'block' : 'none';
+            document.getElementById('bkConnectBox').style.display = s.connected ? 'none' : 'block';
+
+            if (s.connected) {
+                document.getElementById('bkConnectedEmail').textContent = I18N.t('bkConnectedWith', { email: s.email || 'Google Drive' });
+                const parts = [];
+                if (s.lastBackupAt) parts.push(I18N.t('bkLastSyncLabel', { time: fmtDateTime(s.lastBackupAt), size: fmtBytes(s.lastBackupSizeBytes) }));
+                if (s.totalBackupsCount) parts.push(I18N.t('bkCountLabel', { count: s.totalBackupsCount }));
+                if (s.lastBackupError) parts.push('⚠️ ' + s.lastBackupError);
+                document.getElementById('bkConnectedMeta').textContent = parts.join(' • ') || I18N.t('bkReadyToSync');
+                const folderLink = document.getElementById('bkDriveFolderLink');
+                if (s.folderUrl) {
+                    folderLink.href = s.folderUrl;
+                    folderLink.style.display = 'inline-flex';
+                } else {
+                    folderLink.style.display = 'none';
+                }
+            } else {
+                const note = document.getElementById('bkCredsNote');
+                note.textContent = s.oauthReady
+                    ? (s.usingSharedGcal ? I18N.t('bkUsingSharedGcal') : I18N.t('bkOauthReady'))
+                    : I18N.t('bkOauthMissing');
+            }
+
+            document.getElementById('bkEnabledToggle').checked = Boolean(s.enabled);
+            document.getElementById('bkFolderName').value = s.folderName || 'Mawaid Backups';
+            document.getElementById('bkDebounceSec').value = s.debounceSeconds || 15;
+            document.getElementById('bkRetentionDays').value = s.retentionDays || 30;
+            document.getElementById('bkClientId').value = s.clientId || '';
+            document.getElementById('bkClientSecret').value = '';
+
+            const wrap = document.getElementById('bkFilesWrap');
+            if (!s.connected) {
+                wrap.innerHTML = '<div class="empty">' + I18N.t('bkConnectToSeeFiles') + '</div>';
+                return;
+            }
+            if (data.filesError) {
+                wrap.innerHTML = '<div class="error-box">' + data.filesError + '</div>';
+                return;
+            }
+            const files = Array.isArray(data.files) ? data.files : [];
+            if (!files.length) {
+                wrap.innerHTML = '<div class="empty">' + I18N.t('bkNoFilesYet') + '</div>';
+                return;
+            }
+            const table = document.createElement('table');
+            table.className = 'table';
+            const thead = document.createElement('thead');
+            const hr = document.createElement('tr');
+            for (const key of ['bkColFile', 'bkColSize', 'bkColModified', 'colAction']) {
+                const th = document.createElement('th');
+                th.textContent = I18N.t(key);
+                hr.appendChild(th);
+            }
+            thead.appendChild(hr);
+            table.appendChild(thead);
+
+            const tbody = document.createElement('tbody');
+            for (const f of files) {
+                const tr = document.createElement('tr');
+                const tdName = document.createElement('td');
+                tdName.className = 'mono';
+                tdName.textContent = f.name + (f.isLatest ? ' ★' : '');
+
+                const tdSize = document.createElement('td');
+                tdSize.textContent = fmtBytes(f.size);
+
+                const tdTime = document.createElement('td');
+                tdTime.textContent = f.modifiedTime ? fmtDateTime(Date.parse(f.modifiedTime)) : '—';
+
+                const tdAct = document.createElement('td');
+                const restoreBtn = document.createElement('button');
+                restoreBtn.type = 'button';
+                restoreBtn.className = 'btn btn-sm btn-outline';
+                restoreBtn.textContent = I18N.t('bkRestoreBtn');
+                restoreBtn.onclick = async () => {
+                    if (!confirm(I18N.t('bkRestoreConfirm', { name: f.name }))) return;
+                    restoreBtn.disabled = true;
+                    const errBox = document.getElementById('bkFlashErr');
+                    const okBox = document.getElementById('bkFlashOk');
+                    errBox.style.display = 'none';
+                    okBox.style.display = 'none';
+                    try {
+                        const res = await fetch('/api/admin/backups/restore/drive', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ fileId: f.id }),
+                        });
+                        const d = await res.json().catch(() => ({}));
+                        if (!res.ok) throw new Error(apiErr(d, 'Restore failed'));
+                        okBox.textContent = d.message || I18N.t('bkRestoredOk');
+                        okBox.style.display = 'block';
+                        loadContacts();
+                        loadPlans();
+                        loadBackups();
+                    } catch (err) {
+                        errBox.textContent = err.message;
+                        errBox.style.display = 'block';
+                    } finally {
+                        restoreBtn.disabled = false;
+                    }
+                };
+                tdAct.appendChild(restoreBtn);
+                tr.append(tdName, tdSize, tdTime, tdAct);
+                tbody.appendChild(tr);
+            }
+            table.appendChild(tbody);
+            wrap.innerHTML = '';
+            wrap.appendChild(table);
+        }
+
+        function loadBackups() {
+            fetch('/api/admin/backups')
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d) => { if (d) renderBackups(d); })
+                .catch(() => {});
+        }
+
+        const copyBkRedirectBtn = document.getElementById('copyBkRedirectBtn');
+        if (copyBkRedirectBtn) {
+            copyBkRedirectBtn.addEventListener('click', (e) => {
+                const txt = document.getElementById('bkRedirectDisplay').textContent.trim();
+                if (txt) copyText(txt, e.currentTarget, 'spCopyWebhookBtn');
+            });
+        }
+
+        const bkRefreshBtn = document.getElementById('bkRefreshBtn');
+        if (bkRefreshBtn) bkRefreshBtn.addEventListener('click', loadBackups);
+
+        const bkRunNowBtn = document.getElementById('bkRunNowBtn');
+        if (bkRunNowBtn) {
+            bkRunNowBtn.addEventListener('click', async () => {
+                const errBox = document.getElementById('bkFlashErr');
+                const okBox = document.getElementById('bkFlashOk');
+                errBox.style.display = 'none';
+                okBox.style.display = 'none';
+                bkRunNowBtn.disabled = true;
+                bkRunNowBtn.textContent = I18N.t('bkSyncingNow');
+                try {
+                    const res = await fetch('/api/admin/backups/run', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ forceDaily: false }),
+                    });
+                    const d = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(apiErr(d, 'Backup failed'));
+                    okBox.textContent = I18N.t('bkRunOk', { size: fmtBytes(d.result && d.result.gzSize) });
+                    okBox.style.display = 'block';
+                    loadBackups();
+                } catch (err) {
+                    errBox.textContent = err.message;
+                    errBox.style.display = 'block';
+                } finally {
+                    bkRunNowBtn.disabled = false;
+                    bkRunNowBtn.textContent = I18N.t('bkRunNowBtn');
+                }
+            });
+        }
+
+        const bkDisconnectBtn = document.getElementById('bkDisconnectBtn');
+        if (bkDisconnectBtn) {
+            bkDisconnectBtn.addEventListener('click', async () => {
+                if (!confirm(I18N.t('bkDisconnectConfirm'))) return;
+                await fetch('/api/admin/backups/gdrive/disconnect', { method: 'POST' });
+                loadBackups();
+            });
+        }
+
+        const bkSettingsForm = document.getElementById('bkSettingsForm');
+        if (bkSettingsForm) {
+            bkSettingsForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const btn = document.getElementById('bkSaveBtn');
+                const errBox = document.getElementById('bkSetErr');
+                const okBox = document.getElementById('bkSetOk');
+                errBox.style.display = 'none';
+                okBox.style.display = 'none';
+                btn.disabled = true;
+                btn.textContent = I18N.t('spSaving');
+                try {
+                    const res = await fetch('/api/admin/backups/settings', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            enabled: document.getElementById('bkEnabledToggle').checked,
+                            folderName: document.getElementById('bkFolderName').value.trim(),
+                            debounceSeconds: Number(document.getElementById('bkDebounceSec').value || 15),
+                            retentionDays: Number(document.getElementById('bkRetentionDays').value || 30),
+                            clientId: document.getElementById('bkClientId').value.trim(),
+                            clientSecret: document.getElementById('bkClientSecret').value.trim(),
+                        }),
+                    });
+                    const d = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(apiErr(d, 'Save failed'));
+                    okBox.textContent = I18N.t('bkSavedOk');
+                    okBox.style.display = 'block';
+                    loadBackups();
+                } catch (err) {
+                    errBox.textContent = err.message;
+                    errBox.style.display = 'block';
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = I18N.t('spSaveBtn');
+                }
+            });
+        }
+
+        const bkUploadRestoreBtn = document.getElementById('bkUploadRestoreBtn');
+        if (bkUploadRestoreBtn) {
+            bkUploadRestoreBtn.addEventListener('click', async () => {
+                const fileInput = document.getElementById('bkUploadFile');
+                const file = fileInput && fileInput.files && fileInput.files[0];
+                const errBox = document.getElementById('bkFlashErr');
+                const okBox = document.getElementById('bkFlashOk');
+                errBox.style.display = 'none';
+                okBox.style.display = 'none';
+                if (!file) {
+                    errBox.textContent = I18N.t('bkChooseFileErr');
+                    errBox.style.display = 'block';
+                    return;
+                }
+                if (!confirm(I18N.t('bkRestoreConfirm', { name: file.name }))) return;
+                bkUploadRestoreBtn.disabled = true;
+                try {
+                    const b64 = await new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = () => resolve(String(reader.result || ''));
+                        reader.onerror = () => reject(new Error('تعذر قراءة الملف'));
+                        reader.readAsDataURL(file);
+                    });
+                    const res = await fetch('/api/admin/backups/restore/upload', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ dataBase64: b64 }),
+                    });
+                    const d = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(apiErr(d, 'Restore failed'));
+                    okBox.textContent = d.message || I18N.t('bkRestoredOk');
+                    okBox.style.display = 'block';
+                    fileInput.value = '';
+                    loadContacts();
+                    loadPlans();
+                    loadBackups();
+                } catch (err) {
+                    errBox.textContent = err.message;
+                    errBox.style.display = 'block';
+                } finally {
+                    bkUploadRestoreBtn.disabled = false;
+                }
+            });
+        }
+
+        (function handleDashboardQueryParams() {
+            const q = new URLSearchParams(window.location.search);
+            const tab = q.get('tab');
+            if (tab) {
+                const btn = document.querySelector('.dash-tab[data-dash-tab="' + tab + '"]');
+                if (btn) btn.click();
+            }
+            const bMsg = q.get('backup_msg');
+            const bErr = q.get('backup_err');
+            if (bMsg) {
+                const okBox = document.getElementById('bkFlashOk');
+                if (okBox) { okBox.textContent = bMsg; okBox.style.display = 'block'; }
+            }
+            if (bErr) {
+                const errBox = document.getElementById('bkFlashErr');
+                if (errBox) { errBox.textContent = bErr; errBox.style.display = 'block'; }
+            }
+            if (tab || bMsg || bErr) {
+                try { window.history.replaceState({}, '', '/dashboard'); } catch {}
+            }
+        })();
+
         I18N.onChange(() => {
             if (lastStatus) renderWhatsApp(lastStatus);
             if (lastContacts) renderContacts(lastContacts, lastOwner);
@@ -2159,6 +2586,7 @@
             if (lastAgent) renderAgent(lastAgent);
             if (lastGcal) renderGcal(lastGcal);
             if (lastBroadcastsData) renderBroadcasts(lastBroadcastsData);
+            if (lastBackupsData) renderBackups(lastBackupsData);
             renderPlansAdmin(lastPlansList);
             renderPayOrders(lastPayOrders);
             renderPromos(lastPromos);
@@ -2174,6 +2602,7 @@
         loadPayOrders();
         loadContacts();
         loadBroadcasts();
+        loadBackups();
         connectStream();
     </script>
 </body>

@@ -11,6 +11,7 @@ const calendar = require('./calendar');
 const gcal = require('./gcal');
 const reminders = require('./reminders');
 const broadcasts = require('./broadcasts');
+const backups = require('./backups');
 const { config } = require('./config');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -1785,6 +1786,150 @@ function createServer() {
             });
         }
         res.json({ ok: true, broadcastId: id, pendingCount });
+    });
+
+    app.get('/api/google-drive/callback', async (req, res) => {
+        const state = String(req.query.state || '').trim();
+        const code = String(req.query.code || '').trim();
+        const error = String(req.query.error || '').trim();
+        const stateEntry = backups.consumeOAuthState(state);
+        if (!stateEntry) {
+            return res.redirect(`/dashboard?tab=backups&backup_err=${encodeURIComponent('انتهت جلسة ربط Google Drive أو الرابط غير صالح — حاول مرة أخرى')}`);
+        }
+        if (error || !code) {
+            return res.redirect(`/dashboard?tab=backups&backup_err=${encodeURIComponent('تم إلغاء الربط مع Google Drive')}`);
+        }
+        try {
+            const { email } = await backups.exchangeCode(code, req);
+            const firstRun = await backups.runBackupNow({ reason: 'initial_connect', forceDaily: true });
+            const msg = firstRun && firstRun.ok
+                ? `تم ربط Google Drive (${email || 'حسابك'}) ورفع أول نسخة احتياطية مضغوطة بنجاح ☁️`
+                : `تم ربط Google Drive (${email || 'حسابك'}) — ${firstRun && firstRun.error ? firstRun.error : 'سيتم الرفع تلقائيًا'}`;
+            return res.redirect(`/dashboard?tab=backups&backup_msg=${encodeURIComponent(msg)}`);
+        } catch (err) {
+            return res.redirect(`/dashboard?tab=backups&backup_err=${encodeURIComponent('فشل الربط مع Google Drive: ' + (err && err.message ? err.message : ''))}`);
+        }
+    });
+
+    app.get('/api/admin/backups', requireAuth, async (req, res) => {
+        const status = backups.getRuntimeStatus(req);
+        let files = [];
+        let filesError = '';
+        if (status.connected && req.query.includeFiles !== '0') {
+            try {
+                files = await backups.listDriveBackups();
+            } catch (err) {
+                filesError = err && err.message ? err.message : 'تعذر جلب قائمة الملفات من Google Drive';
+            }
+        }
+        res.json({ status, files, filesError });
+    });
+
+    app.put('/api/admin/backups/settings', requireAuth, (req, res) => {
+        const body = req.body || {};
+        const current = db.getBackupSettings();
+        const patch = {
+            enabled: body.enabled !== undefined ? Boolean(body.enabled) : current.enabled,
+            folderName: body.folderName !== undefined
+                ? (String(body.folderName || '').trim().slice(0, 80) || 'Mawaid Backups')
+                : current.folderName,
+            debounceSeconds: body.debounceSeconds !== undefined
+                ? Math.min(300, Math.max(5, parseInt(body.debounceSeconds, 10) || current.debounceSeconds))
+                : current.debounceSeconds,
+            retentionDays: body.retentionDays !== undefined
+                ? Math.min(365, Math.max(3, parseInt(body.retentionDays, 10) || current.retentionDays))
+                : current.retentionDays,
+        };
+        if (body.clientId !== undefined) {
+            patch.clientId = String(body.clientId || '').trim();
+        }
+        if (body.clearClientSecret) {
+            patch.clientSecret = '';
+        } else if (body.clientSecret !== undefined && String(body.clientSecret).trim()) {
+            patch.clientSecret = String(body.clientSecret).trim();
+        }
+        if (patch.folderName !== current.folderName) {
+            patch.folderId = '';
+            patch.latestFileId = '';
+        }
+        db.saveBackupSettings(patch);
+        res.json({ ok: true, status: backups.getRuntimeStatus(req) });
+    });
+
+    app.get('/api/admin/backups/gdrive/connect', requireAuth, (req, res) => {
+        try {
+            const url = backups.buildAuthUrl(req.session.username, req);
+            return res.redirect(url);
+        } catch (err) {
+            return res.redirect(`/dashboard?tab=backups&backup_err=${encodeURIComponent(err && err.message ? err.message : 'تعذر بدء الربط')}`);
+        }
+    });
+
+    app.post('/api/admin/backups/gdrive/disconnect', requireAuth, (req, res) => {
+        backups.disconnect();
+        res.json({ ok: true, status: backups.getRuntimeStatus(req) });
+    });
+
+    app.post('/api/admin/backups/run', requireAuth, async (req, res) => {
+        const result = await backups.runBackupNow({ reason: 'manual_admin', forceDaily: Boolean(req.body && req.body.forceDaily) });
+        if (!result.ok) {
+            return res.status(502).json({
+                error: result.error || 'تعذر تنفيذ النسخ الاحتياطي',
+                status: backups.getRuntimeStatus(req),
+            });
+        }
+        res.json({ ok: true, result, status: backups.getRuntimeStatus(req) });
+    });
+
+    app.get('/api/admin/backups/download', requireAuth, (req, res) => {
+        try {
+            const { gzBuf } = backups.createCompressedSnapshotBuffer();
+            const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
+            res.setHeader('Content-Type', 'application/gzip');
+            res.setHeader('Content-Disposition', `attachment; filename="mawaid-backup-${stamp}.db.gz"`);
+            res.setHeader('Cache-Control', 'no-store');
+            res.send(gzBuf);
+        } catch (err) {
+            res.status(500).json({ error: `تعذر تجهيز ملف النسخة الاحتياطية: ${err && err.message ? err.message : ''}` });
+        }
+    });
+
+    app.post('/api/admin/backups/restore/drive', requireAuth, async (req, res) => {
+        const fileId = String((req.body && req.body.fileId) || '').trim();
+        if (!fileId) return res.status(400).json({ error: 'معرّف ملف Google Drive مطلوب' });
+        try {
+            await backups.restoreFromDriveFile(fileId);
+            res.json({
+                ok: true,
+                message: 'تمت استعادة النسخة الاحتياطية من Google Drive بنجاح!',
+                status: backups.getRuntimeStatus(req),
+            });
+        } catch (err) {
+            res.status(400).json({
+                error: err && err.message ? err.message : 'فشلت استعادة النسخة الاحتياطية',
+            });
+        }
+    });
+
+    app.post('/api/admin/backups/restore/upload', requireAuth, express.json({ limit: '30mb' }), (req, res) => {
+        const rawB64 = String((req.body && req.body.dataBase64) || '').trim();
+        if (!rawB64) {
+            return res.status(400).json({ error: 'يرجى اختيار ملف نسخة احتياطية (.db أو .db.gz)' });
+        }
+        try {
+            const cleaned = rawB64.includes(',') ? rawB64.split(',').pop() : rawB64;
+            const buf = Buffer.from(cleaned, 'base64');
+            backups.restoreFromUploadedBuffer(buf);
+            res.json({
+                ok: true,
+                message: 'تمت استعادة قاعدة البيانات من الملف بنجاح!',
+                status: backups.getRuntimeStatus(req),
+            });
+        } catch (err) {
+            res.status(400).json({
+                error: err && err.message ? err.message : 'ملف النسخة الاحتياطية غير صالح',
+            });
+        }
     });
 
     app.get('/api/admin/google-calendar', requireAuth, (req, res) => {

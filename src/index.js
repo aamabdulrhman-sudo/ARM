@@ -3,6 +3,7 @@ const bot = require('./bot');
 const reminders = require('./reminders');
 const messenger = require('./messenger');
 const broadcasts = require('./broadcasts');
+const backups = require('./backups');
 const web = require('./web');
 
 process.on('unhandledRejection', (reason) => {
@@ -14,6 +15,7 @@ process.on('uncaughtException', (err) => {
 
 db.init();
 try { broadcasts.syncReleases(); } catch {}
+backups.start();
 bot.start();
 reminders.start();
 web.start();

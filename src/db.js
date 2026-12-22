@@ -5,10 +5,26 @@ const path = require('path');
 const { config } = require('./config');
 
 let db = null;
+const changeListeners = new Set();
+
+function onDataChanged(fn) {
+    if (typeof fn === 'function') changeListeners.add(fn);
+    return () => changeListeners.delete(fn);
+}
+
+function emitDataChanged(reason) {
+    for (const fn of changeListeners) {
+        try { fn(reason || 'data_change'); } catch {}
+    }
+}
+
+function getDbPath() {
+    return path.join(config.dataDir, 'mawaid.db');
+}
 
 function init() {
     fs.mkdirSync(config.dataDir, { recursive: true });
-    db = new DatabaseSync(path.join(config.dataDir, 'mawaid.db'));
+    db = new DatabaseSync(getDbPath());
     db.exec(`
         CREATE TABLE IF NOT EXISTS appointments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -261,7 +277,9 @@ function addAppointment(chatJid, title, eventAtMs, stage, nextReminderAtMs) {
         VALUES (?, ?, ?, ?, ?, 'active', ?)
     `);
     const result = stmt.run(chatJid, title, eventAtMs, stage, nextReminderAtMs, Date.now());
-    return Number(result.lastInsertRowid);
+    const id = Number(result.lastInsertRowid);
+    emitDataChanged('appointment_added');
+    return id;
 }
 
 function listActive(chatJid) {
@@ -280,6 +298,7 @@ function cancel(id, chatJid) {
     const row = getById(id);
     if (!row || row.chat_jid !== chatJid || row.status !== 'active') return false;
     db.prepare("UPDATE appointments SET status = 'cancelled', next_reminder_at = NULL WHERE id = ?").run(id);
+    emitDataChanged('appointment_cancelled');
     return true;
 }
 
@@ -291,6 +310,7 @@ function setContactGoogleCalendar(jid, tokensObj, email = '') {
     const raw = tokensObj ? JSON.stringify(tokensObj) : '';
     db.prepare('UPDATE contacts SET google_cal_tokens = ?, google_cal_email = ? WHERE jid = ?')
         .run(raw, String(email || '').trim().slice(0, 160), String(jid));
+    emitDataChanged('google_calendar_updated');
 }
 
 function getContactGoogleCalendar(jid) {
@@ -322,6 +342,7 @@ function updateAppointment(id, chatJid, { title, eventAtMs, stage, nextReminderA
         SET title = ?, event_at = ?, stage = ?, next_reminder_at = ?
         WHERE id = ? AND chat_jid = ?
     `).run(nextTitle, nextEventAt, nextStage, nextRem, id, chatJid);
+    emitDataChanged('appointment_updated');
     return getById(id);
 }
 
@@ -356,7 +377,9 @@ function clearChatHistory(chatJid) {
 
 function cancelAllForChat(chatJid) {
     const res = db.prepare("UPDATE appointments SET status = 'cancelled', next_reminder_at = NULL WHERE chat_jid = ? AND status = 'active'").run(chatJid);
-    return Number(res.changes || 0);
+    const changes = Number(res.changes || 0);
+    if (changes > 0) emitDataChanged('appointments_cancelled');
+    return changes;
 }
 
 function dueReminders(nowMs) {
@@ -391,6 +414,7 @@ function setOwner(username, passwordHash) {
         VALUES (1, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET username = excluded.username, password_hash = excluded.password_hash
     `).run(username, passwordHash, Date.now());
+    emitDataChanged('owner_updated');
 }
 
 function computeExpiryMs(startMs, durationValue, durationUnit) {
@@ -507,6 +531,7 @@ function upsertContact(jid, name, overwriteName = false, extra = null) {
                 calendar_token = CASE WHEN contacts.calendar_token != '' THEN contacts.calendar_token ELSE excluded.calendar_token END
         `).run(jid, cleanName, now, calToken);
     }
+    emitDataChanged('subscriber_updated');
     return { existed: Boolean(existing), calendarToken: calToken, expiresAt };
 }
 
@@ -626,10 +651,12 @@ function getContacts() {
 
 function deleteContact(jid) {
     db.prepare('DELETE FROM contacts WHERE jid = ?').run(jid);
+    emitDataChanged('subscriber_deleted');
 }
 
 function clearContacts() {
     db.prepare('DELETE FROM contacts').run();
+    emitDataChanged('subscribers_cleared');
 }
 
 function getAppointmentSummary() {
@@ -958,7 +985,9 @@ function createSubscriptionPlan(p) {
         now,
         now,
     );
-    return getSubscriptionPlan(Number(result.lastInsertRowid));
+    const created = getSubscriptionPlan(Number(result.lastInsertRowid));
+    emitDataChanged('plan_created');
+    return created;
 }
 
 function updateSubscriptionPlan(id, p) {
@@ -995,11 +1024,14 @@ function updateSubscriptionPlan(id, p) {
         now,
         Number(id),
     );
-    return getSubscriptionPlan(id);
+    const updated = getSubscriptionPlan(id);
+    emitDataChanged('plan_updated');
+    return updated;
 }
 
 function deleteSubscriptionPlan(id) {
     db.prepare('DELETE FROM subscription_plans WHERE id = ?').run(Number(id));
+    emitDataChanged('plan_deleted');
 }
 
 const DEFAULT_PAYMENT_METHODS = ['MADA', 'APPLE_PAY', 'VISA', 'MASTERCARD', 'SAMSUNG_PAY'];
@@ -1054,6 +1086,7 @@ function getStreamPaySettings() {
 
 function saveStreamPaySettings(settings) {
     setSetting('streampay_settings', JSON.stringify(settings));
+    emitDataChanged('streampay_settings');
     return getStreamPaySettings();
 }
 
@@ -1083,6 +1116,7 @@ function getSenderSettings() {
 
 function saveSenderSettings(settings) {
     setSetting('sender_settings', JSON.stringify(settings));
+    emitDataChanged('sender_settings');
     return getSenderSettings();
 }
 
@@ -1125,6 +1159,7 @@ function getAgentSettings() {
 
 function saveAgentSettings(settings) {
     setSetting('agent_settings', JSON.stringify(settings));
+    emitDataChanged('agent_settings');
     return getAgentSettings();
 }
 
@@ -1154,6 +1189,7 @@ function getGoogleCalSettings() {
 
 function saveGoogleCalSettings(settings) {
     setSetting('google_cal_settings', JSON.stringify(settings));
+    emitDataChanged('google_cal_settings');
     return getGoogleCalSettings();
 }
 
@@ -1188,7 +1224,9 @@ function createPaymentOrder(order) {
         Math.max(1, parseInt(order.durationValue, 10) || 1),
         ['days', 'weeks', 'months', 'years'].includes(order.durationUnit) ? order.durationUnit : 'months',
     );
-    return getPaymentOrder(order.id);
+    const orderRow = getPaymentOrder(order.id);
+    emitDataChanged('payment_order_created');
+    return orderRow;
 }
 
 function getPaymentOrder(id) {
@@ -1216,7 +1254,9 @@ function markPaymentOrderPaid(id, { streamInvoiceId = '', streamPaymentId = '' }
             paid_at = COALESCE(paid_at, ?)
         WHERE id = ? AND status != 'paid'
     `).run(streamInvoiceId, streamInvoiceId, streamPaymentId, streamPaymentId, now, now, String(id));
-    return { changed: Number(res.changes || 0) > 0, order: getPaymentOrder(id) };
+    const changed = Number(res.changes || 0) > 0;
+    if (changed) emitDataChanged('payment_order_paid');
+    return { changed, order: getPaymentOrder(id) };
 }
 
 function markPaymentOrderFailed(id, reason = '') {
@@ -1252,16 +1292,20 @@ function createPromoCode({ code, discountType, discountValue, maxUses, expiresAt
         INSERT INTO promo_codes (code, discount_type, discount_value, max_uses, used_count, expires_at, active, created_at)
         VALUES (?, ?, ?, ?, 0, ?, 1, ?)
     `).run(cleanCode, discountType, discountValue, maxUses, expiresAt, Date.now());
-    return db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(Number(result.lastInsertRowid));
+    const created = db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(Number(result.lastInsertRowid));
+    emitDataChanged('promo_created');
+    return created;
 }
 
 function togglePromoCode(id, active) {
     db.prepare('UPDATE promo_codes SET active = ? WHERE id = ?').run(active ? 1 : 0, id);
+    emitDataChanged('promo_toggled');
     return db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(id) || null;
 }
 
 function deletePromoCode(id) {
     db.prepare('DELETE FROM promo_codes WHERE id = ?').run(id);
+    emitDataChanged('promo_deleted');
 }
 
 function incrementPromoUsage(id) {
@@ -1359,6 +1403,7 @@ function upsertLinkedContact(ownerJid, contactName, rawPhone) {
             updated_at = excluded.updated_at
     `).run(String(ownerJid), cleanName, phone, contactJid, now, now);
     const row = db.prepare('SELECT * FROM linked_contacts WHERE owner_jid = ? AND contact_jid = ?').get(String(ownerJid), contactJid);
+    emitDataChanged('linked_contact_saved');
     return { ok: true, contact: row };
 }
 
@@ -1406,6 +1451,7 @@ function deleteLinkedContact(ownerJid, idOrQuery) {
     const found = findLinkedContactByName(owner, String(idOrQuery || ''));
     if (!found) return { ok: false };
     db.prepare('DELETE FROM linked_contacts WHERE owner_jid = ? AND id = ?').run(owner, found.id);
+    emitDataChanged('linked_contact_deleted');
     return { ok: true, removed: found };
 }
 
@@ -1438,7 +1484,9 @@ function createAppointmentShare({
         now,
         now,
     );
-    return db.prepare('SELECT * FROM appointment_shares WHERE id = ?').get(Number(res.lastInsertRowid));
+    const row = db.prepare('SELECT * FROM appointment_shares WHERE id = ?').get(Number(res.lastInsertRowid));
+    emitDataChanged('appointment_shared');
+    return row;
 }
 
 function getSharesByAppointment(appointmentId) {
@@ -1669,8 +1717,161 @@ function listBroadcasts(limit = 30) {
     });
 }
 
+function defaultBackupSettings() {
+    return {
+        enabled: true,
+        clientId: '',
+        clientSecret: '',
+        folderName: 'Mawaid Backups',
+        folderId: '',
+        latestFileId: '',
+        debounceSeconds: 15,
+        retentionDays: 30,
+        tokens: null,
+        email: '',
+        lastBackupAt: null,
+        lastBackupReason: '',
+        lastBackupSizeBytes: 0,
+        lastBackupError: '',
+        lastDailyKey: '',
+        totalBackupsCount: 0,
+    };
+}
+
+function getBackupSettings() {
+    const def = defaultBackupSettings();
+    const raw = getSetting('gdrive_backup_settings');
+    if (!raw) return def;
+    try {
+        const p = JSON.parse(raw);
+        const tokens = (p.tokens && typeof p.tokens === 'object' && (p.tokens.refresh_token || p.tokens.access_token))
+            ? p.tokens
+            : null;
+        return {
+            enabled: p.enabled !== undefined ? Boolean(p.enabled) : def.enabled,
+            clientId: String(p.clientId || '').trim(),
+            clientSecret: String(p.clientSecret || '').trim(),
+            folderName: String(p.folderName || def.folderName).trim().slice(0, 80) || def.folderName,
+            folderId: String(p.folderId || '').trim(),
+            latestFileId: String(p.latestFileId || '').trim(),
+            debounceSeconds: Math.min(300, Math.max(5, parseInt(p.debounceSeconds, 10) || def.debounceSeconds)),
+            retentionDays: Math.min(365, Math.max(3, parseInt(p.retentionDays, 10) || def.retentionDays)),
+            tokens,
+            email: String(p.email || '').trim().slice(0, 160),
+            lastBackupAt: p.lastBackupAt ? Number(p.lastBackupAt) : null,
+            lastBackupReason: String(p.lastBackupReason || '').trim().slice(0, 100),
+            lastBackupSizeBytes: Number(p.lastBackupSizeBytes || 0),
+            lastBackupError: String(p.lastBackupError || '').trim().slice(0, 300),
+            lastDailyKey: String(p.lastDailyKey || '').trim().slice(0, 20),
+            totalBackupsCount: Number(p.totalBackupsCount || 0),
+        };
+    } catch {
+        return def;
+    }
+}
+
+function saveBackupSettings(patch) {
+    const cur = getBackupSettings();
+    const next = { ...cur, ...patch };
+    setSetting('gdrive_backup_settings', JSON.stringify(next));
+    return getBackupSettings();
+}
+
+function createConsistentSnapshot(targetFilePath) {
+    const target = path.resolve(String(targetFilePath));
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    try { fs.unlinkSync(target); } catch {}
+    const escaped = target.replace(/'/g, "''");
+    db.exec(`VACUUM INTO '${escaped}'`);
+    return target;
+}
+
+function restoreFromSqliteBuffer(rawDbBuffer) {
+    if (!Buffer.isBuffer(rawDbBuffer) || rawDbBuffer.length < 100) {
+        throw new Error('ملف النسخة الاحتياطية فارغ أو غير صالح');
+    }
+    const header = rawDbBuffer.subarray(0, 16).toString('utf8');
+    if (!header.startsWith('SQLite format 3')) {
+        throw new Error('الملف ليس قاعدة بيانات SQLite صالحة');
+    }
+
+    const backupsDir = path.join(config.dataDir, 'backups');
+    fs.mkdirSync(backupsDir, { recursive: true });
+    const tmpPath = path.join(backupsDir, `restore-verify-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.db`);
+    fs.writeFileSync(tmpPath, rawDbBuffer);
+
+    let testDb = null;
+    try {
+        testDb = new DatabaseSync(tmpPath);
+        const check = testDb.prepare('PRAGMA integrity_check').get();
+        const integrity = check ? Object.values(check)[0] : '';
+        if (String(integrity).toLowerCase() !== 'ok') {
+            throw new Error(`فشل فحص سلامة قاعدة البيانات: ${integrity}`);
+        }
+        const tables = new Set(
+            testDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name),
+        );
+        if (!tables.has('contacts') || !tables.has('appointments') || !tables.has('settings')) {
+            throw new Error('قاعدة البيانات لا تحتوي على جداول منصة مواعيد المطلوبة');
+        }
+    } catch (err) {
+        if (testDb) { try { testDb.close(); } catch {} }
+        try { fs.unlinkSync(tmpPath); } catch {}
+        throw err;
+    }
+    try { testDb.close(); } catch {}
+
+    // Keep current Drive OAuth settings if the restored DB does not have active tokens
+    const currentBackupCfg = getBackupSettings();
+
+    // Save a safety pre-restore snapshot of current live database
+    const preRestorePath = path.join(backupsDir, `pre-restore-${Date.now()}.db`);
+    try {
+        createConsistentSnapshot(preRestorePath);
+    } catch {}
+
+    // Close live DB, replace atomically, and reopen
+    const dbPath = getDbPath();
+    try { db.close(); } catch {}
+    db = null;
+
+    try {
+        for (const suffix of ['-wal', '-shm', '-journal']) {
+            try { fs.unlinkSync(dbPath + suffix); } catch {}
+        }
+        fs.copyFileSync(tmpPath, dbPath);
+        try { fs.unlinkSync(tmpPath); } catch {}
+        init();
+
+        const restoredCfg = getBackupSettings();
+        if (!restoredCfg.tokens && currentBackupCfg.tokens) {
+            saveBackupSettings({
+                tokens: currentBackupCfg.tokens,
+                email: currentBackupCfg.email,
+                folderId: currentBackupCfg.folderId,
+                latestFileId: currentBackupCfg.latestFileId,
+                clientId: currentBackupCfg.clientId,
+                clientSecret: currentBackupCfg.clientSecret,
+            });
+        }
+    } catch (err) {
+        // Fallback: try to reopen pre-restore DB if swap failed
+        try {
+            if (fs.existsSync(preRestorePath)) {
+                fs.copyFileSync(preRestorePath, dbPath);
+            }
+            init();
+        } catch {}
+        throw err;
+    }
+
+    return { ok: true, preRestorePath };
+}
+
 module.exports = {
-    init, addAppointment, listActive, getById, cancel, cancelAllForChat, updateAppointment, setAppointmentGoogleEventId, dueReminders, updateReminder, markPast,
+    init, getDbPath, onDataChanged, emitDataChanged, createConsistentSnapshot, restoreFromSqliteBuffer,
+    getBackupSettings, saveBackupSettings,
+    addAppointment, listActive, getById, cancel, cancelAllForChat, updateAppointment, setAppointmentGoogleEventId, dueReminders, updateReminder, markPast,
     addChatMessage, getChatHistory, clearChatHistory,
     setContactGoogleCalendar, getContactGoogleCalendar, countGoogleCalendarConnected,
     getOwner, setOwner, upsertContact, getContact, getContactByJidOrPhone, getContactByCalendarToken, ensureCalendarToken, hasUsedFreeTrial, checkSubscriptionStatus, checkAppointmentQuota, computeExpiryMs, formatDurationAr, formatDurationEn, isSubscribed, getContacts, deleteContact, clearContacts, getAppointmentSummary, listByChat, normalizePhone,
