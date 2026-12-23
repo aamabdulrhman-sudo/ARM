@@ -32,7 +32,6 @@ function buildAuthUrl(calendarToken, req = null) {
         scope: SCOPES,
         access_type: 'offline',
         prompt: 'consent',
-        include_granted_scopes: 'true',
         state: String(calendarToken || ''),
     });
     return `${GOOGLE_AUTH_URL}?${params.toString()}`;

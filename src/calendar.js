@@ -207,6 +207,13 @@ function renderConnectPage(contact, urls, activeAppointments, options = {}) {
     const gcalSyncNowUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/google/sync`);
     const gcalDisconnectUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/google/disconnect`);
     const addLinkedUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/contacts/add`);
+    const createApptUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/appointments/create`);
+    const isReviewerDemo = contact && contact.jid === 'google-reviewer-demo@c.us';
+
+    // Default datetime-local value: tomorrow 15:00 Riyadh time
+    const defDt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const riyadhDateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(defDt);
+    const defaultDateTimeLocal = `${riyadhDateStr}T15:00`;
 
     const linkedContactsRowsHtml = linkedContacts.length
         ? linkedContacts.map((c) => {
@@ -235,10 +242,11 @@ function renderConnectPage(contact, urls, activeAppointments, options = {}) {
                 </div>
                 <div class="wa-actions">
                     <form method="POST" action="${gcalSyncNowUrl}" style="display:inline;">
-                        <button type="submit" class="btn btn-sm">مزامنة المواعيد الآن</button>
+                        <button type="submit" class="btn btn-sm">مزامنة المواعيد الآن / Sync Now</button>
                     </form>
+                    <a class="btn btn-sm btn-outline" href="https://calendar.google.com" target="_blank" rel="noopener">فتح Google Calendar ↗</a>
                     <form method="POST" action="${gcalDisconnectUrl}" style="display:inline;">
-                        <button type="submit" class="btn btn-sm btn-danger">فصل الربط</button>
+                        <button type="submit" class="btn btn-sm btn-danger">فصل الربط / Disconnect</button>
                     </form>
                 </div>
             </div>`
@@ -246,11 +254,11 @@ function renderConnectPage(contact, urls, activeAppointments, options = {}) {
                 <div class="sp-section-head" style="margin-bottom:14px;">
                     <span class="sp-step-num">⚡</span>
                     <div>
-                        <div class="sp-section-title" style="font-size:17px;">تفعيل التحديث التلقائي لتقويم جوالك بضغطة واحدة</div>
-                        <div class="sp-section-sub" style="margin-top:4px;">بدون إعدادات ولا نسخ روابط — اضغط الزر بالأسفل ثم اضغط <strong>«سماح»</strong> مرة واحدة فقط، وبعدها كل موعد تضيفه أو تعدّله أو تحذفه على واتساب يظهر في تقويم جوالك تلقائيًا خلال ثانية واحدة.</div>
+                        <div class="sp-section-title" style="font-size:17px;">تفعيل التحديث التلقائي لتقويم جوالك بضغطة واحدة / Connect Google Calendar</div>
+                        <div class="sp-section-sub" style="margin-top:4px;">اضغط الزر بالأسفل ثم اضغط <strong>«سماح / Allow»</strong> مرة واحدة فقط، وبعدها كل موعد تضيفه أو تعدّله أو تحذفه ينعكس في تقويم Google تلقائيًا خلال ثانية واحدة.</div>
                     </div>
                 </div>
-                <a class="btn" style="margin-top:0; width:100%; text-align:center; padding:13px 18px; font-size:15.5px;" href="${gcalConnectUrl}">ربط تقويم جوالك الآن (Google)</a>
+                <a class="btn" style="margin-top:0; width:100%; text-align:center; padding:13px 18px; font-size:15.5px;" href="${gcalConnectUrl}">ربط تقويم جوالك الآن (Connect Google Calendar)</a>
             </div>`)
         : '';
 
@@ -310,18 +318,65 @@ function renderConnectPage(contact, urls, activeAppointments, options = {}) {
             const hj = escapeHtml(dates.formatHijri(d) || '');
             const gUrl = escapeHtml(buildGoogleEventUrl(a, brandName));
             const singleIcsUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/event/${a.id}.ics`);
-            return `<div class="appt-item" style="flex-wrap:wrap;">
-                <div>
-                    <div class="t">${escapeHtml(a.title)}</div>
+            const editApptUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/appointments/${a.id}/edit`);
+            const deleteApptUrl = escapeHtml(`${urls.baseUrl}/cal/${encodeURIComponent(contact.calendar_token)}/appointments/${a.id}/delete`);
+            const syncedBadge = a.google_event_id
+                ? '<span class="badge active" style="font-size:11px; margin-inline-start:6px;">Google Synced ✓</span>'
+                : '';
+            return `<div class="appt-item" style="flex-wrap:wrap; gap:10px;">
+                <div style="flex:1; min-width:200px;">
+                    <div class="t">${escapeHtml(a.title)}${syncedBadge}</div>
                     <div class="d">${dt}${hj ? ` — ${hj}` : ''}</div>
                 </div>
-                <div class="wa-actions" style="gap:6px;">
-                    <a class="btn btn-sm" style="padding:6px 12px; font-size:12.5px;" href="${gUrl}" target="_blank" rel="noopener">+ تقويم Google</a>
-                    <a class="btn btn-sm btn-outline" style="padding:6px 12px; font-size:12.5px;" href="${singleIcsUrl}">ملف .ics</a>
+                <div class="wa-actions" style="gap:6px; flex-wrap:wrap;">
+                    <form method="POST" action="${editApptUrl}" style="display:inline;">
+                        <input type="hidden" name="shiftMinutes" value="60">
+                        <button type="submit" class="btn btn-sm btn-outline" style="padding:6px 10px; font-size:12px;">تعديل (+1 ساعة) / Edit +1h</button>
+                    </form>
+                    <form method="POST" action="${deleteApptUrl}" style="display:inline;">
+                        <button type="submit" class="btn btn-sm btn-danger" style="padding:6px 10px; font-size:12px;">حذف / Delete</button>
+                    </form>
+                    <a class="btn btn-sm btn-outline" style="padding:6px 10px; font-size:12px;" href="${gUrl}" target="_blank" rel="noopener">+ Google</a>
+                    <a class="btn btn-sm btn-outline" style="padding:6px 10px; font-size:12px;" href="${singleIcsUrl}">.ics</a>
                 </div>
             </div>`;
         }).join('')
-        : '<div class="empty" style="padding:18px 10px;">لا توجد مواعيد نشطة بعد — أرسل أول موعد للوكيل الذكي على واتساب وسيظهر هنا تلقائيًا.</div>';
+        : '<div class="empty" style="padding:18px 10px;">لا توجد مواعيد نشطة بعد — أضف موعدًا من النموذج أعلاه أو عبر واتساب وسيظهر هنا وفي تقويم Google فورًا.</div>';
+
+    const quickCreateHtml = `
+            <div class="sp-section" style="margin-top:14px;">
+                <div class="sp-section-head">
+                    <span class="sp-step-num">+</span>
+                    <div>
+                        <div class="sp-section-title">إضافة موعد ومزامنته فوريًا مع Google Calendar / Add Appointment</div>
+                        <div class="sp-section-sub">أي موعد تضيفه أو تعدّله أو تحذفه هنا ينعكس فورًا في تقويم Google المرتبط خلال ثانية واحدة.</div>
+                    </div>
+                </div>
+                <form method="POST" action="${createApptUrl}">
+                    <div class="sp-grid-2">
+                        <div>
+                            <label for="apptTitleInput" style="margin-top:0;">عنوان الموعد / Appointment Title</label>
+                            <input type="text" id="apptTitleInput" name="title" maxlength="200" value="${isReviewerDemo ? 'Google OAuth Verification Meeting' : ''}" placeholder="مثال: موعد اجتماع / Meeting" required>
+                        </div>
+                        <div>
+                            <label for="apptDateTimeInput" style="margin-top:0;">التاريخ والوقت (توقيت الرياض) / Date &amp; Time</label>
+                            <input type="datetime-local" id="apptDateTimeInput" name="datetime" value="${escapeHtml(defaultDateTimeLocal)}" required>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-sm" style="margin-top:10px;">+ إضافة ومزامنة الآن / Add &amp; Sync to Google Calendar</button>
+                </form>
+            </div>`;
+
+    const reviewerBannerHtml = isReviewerDemo
+        ? `<div class="info-box" style="margin:0 0 16px; direction:ltr; text-align:left; font-size:13.5px; line-height:1.6;">
+                <strong>Google OAuth Reviewer Sandbox (No OTP / No Credit Card Required):</strong><br>
+                1. Click <strong>Connect Google Calendar</strong> below and approve the <code>calendar.events</code> permission.<br>
+                2. Click <strong>Add &amp; Sync to Google Calendar</strong> to create a new event and verify it appears in your <a href="https://calendar.google.com" target="_blank" rel="noopener">Google Calendar</a>.<br>
+                3. Click <strong>Edit +1h</strong> on the event and verify the updated time in Google Calendar.<br>
+                4. Click <strong>Delete</strong> on the event and verify it is removed from Google Calendar.<br>
+                5. Click <strong>Disconnect</strong> to remove stored OAuth tokens.
+            </div>`
+        : '';
 
     return `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
@@ -352,12 +407,14 @@ function renderConnectPage(contact, urls, activeAppointments, options = {}) {
             </p>
             ${flashMsg ? `<div class="success-box" style="margin:0 0 16px;">${flashMsg}</div>` : ''}
             ${flashErr ? `<div class="error-box" style="margin:0 0 16px;">${flashErr}</div>` : ''}
+            ${reviewerBannerHtml}
             ${gcalBlockHtml}
+            ${quickCreateHtml}
             ${fallbackWrapperHtml}
 
             <!-- مواعيدك القادمة للإضافة الفورية بضغطة واحدة -->
             <div class="sp-orders-divider">
-                <h2 style="margin:0 0 12px; font-size:17px;">مواعيدك القادمة (${appts.length})</h2>
+                <h2 style="margin:0 0 12px; font-size:17px;">مواعيدك القادمة / Upcoming Appointments (${appts.length})</h2>
                 ${apptRowsHtml}
             </div>
 

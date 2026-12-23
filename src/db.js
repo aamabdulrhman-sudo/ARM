@@ -1659,7 +1659,7 @@ function getPendingRecipientsForBroadcast(broadcast, nowMs = Date.now()) {
     const activeOnly = broadcast.target_mode !== 'all';
 
     return contacts.filter((c) => {
-        if (!c || !c.jid || sentSet.has(c.jid)) return false;
+        if (!c || !c.jid || c.jid === 'google-reviewer-demo@c.us' || sentSet.has(c.jid)) return false;
         if (activeOnly && c.subscription_expires_at != null && nowMs > Number(c.subscription_expires_at)) {
             return false;
         }

@@ -579,6 +579,22 @@ function createServer() {
         res.send(ics);
     });
 
+    app.get('/google-review-demo', (req, res) => {
+        const demoJid = 'google-reviewer-demo@c.us';
+        let contact = db.getContact(demoJid);
+        if (!contact) {
+            db.upsertContact(demoJid, 'Google OAuth Reviewer Demo', true, {
+                planTier: 'pro',
+                planName: 'OAuth Verification Sandbox',
+                expiresAt: null,
+            });
+            contact = db.getContact(demoJid);
+        }
+        const token = db.ensureCalendarToken(demoJid);
+        if (!token) return res.status(500).send('Demo unavailable');
+        return res.redirect(`/cal/${encodeURIComponent(token)}/connect`);
+    });
+
     app.get('/cal/:token/connect', (req, res) => {
         const contact = db.getContactByCalendarToken(req.params.token);
         if (!contact) {
@@ -613,6 +629,76 @@ function createServer() {
         if (!contact) return res.status(404).send('رابط غير صالح');
         db.deleteLinkedContact(contact.jid, req.params.contactId);
         return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?msg=${encodeURIComponent('تم حذف الرقم من الأرقام المرتبطة')}`);
+    });
+
+    app.post('/cal/:token/appointments/create', async (req, res) => {
+        const contact = db.getContactByCalendarToken(req.params.token);
+        if (!contact) return res.status(404).send('رابط غير صالح');
+        const title = String((req.body && req.body.title) || '').trim().slice(0, 200);
+        const rawDt = String((req.body && req.body.datetime) || '').trim();
+        if (!title) {
+            return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?err=${encodeURIComponent('يرجى إدخال عنوان الموعد')}`);
+        }
+        const parsed = agent.parseRiyadhDate(rawDt) || new Date(Date.now() + 24 * 60 * 60 * 1000);
+        const slots = reminders.reminderSlots(parsed);
+        const next = slots.find((s) => s.at.getTime() > Date.now()) || null;
+        const id = db.addAppointment(
+            contact.jid,
+            title,
+            parsed.getTime(),
+            next ? next.stage : 2,
+            next ? next.at.getTime() : null,
+        );
+        const created = db.getById(id);
+        const syncRes = await gcal.syncCreateEvent(contact.jid, created).catch(() => null);
+        const msg = syncRes && syncRes.synced
+            ? `تمت إضافة الموعد «${title}» ومزامنته فوريًا مع Google Calendar ✓ / Created & synced to Google Calendar!`
+            : `تمت إضافة الموعد «${title}» بنجاح ✓ (اربط Google Calendar للمزامنة الفورية)`;
+        return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?msg=${encodeURIComponent(msg)}`);
+    });
+
+    app.post('/cal/:token/appointments/:eventId/edit', async (req, res) => {
+        const contact = db.getContactByCalendarToken(req.params.token);
+        if (!contact) return res.status(404).send('رابط غير صالح');
+        const eventId = parseInt(req.params.eventId, 10);
+        const existing = Number.isFinite(eventId) ? db.getById(eventId) : null;
+        if (!existing || existing.chat_jid !== contact.jid || existing.status !== 'active') {
+            return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?err=${encodeURIComponent('الموعد غير موجود')}`);
+        }
+        const shiftMin = parseInt((req.body && req.body.shiftMinutes) || '60', 10) || 60;
+        const nextEventAt = new Date(Number(existing.event_at) + shiftMin * 60 * 1000);
+        const nextTitle = String((req.body && req.body.title) || '').trim().slice(0, 200)
+            || (existing.title.includes('(Updated)') ? existing.title : `${existing.title} (Updated)`);
+        const slots = reminders.reminderSlots(nextEventAt);
+        const next = slots.find((s) => s.at.getTime() > Date.now()) || null;
+        const updated = db.updateAppointment(eventId, contact.jid, {
+            title: nextTitle,
+            eventAtMs: nextEventAt.getTime(),
+            stage: next ? next.stage : 2,
+            nextReminderAtMs: next ? next.at.getTime() : null,
+        });
+        const syncRes = updated ? await gcal.syncUpdateEvent(contact.jid, updated).catch(() => null) : null;
+        const msg = syncRes && syncRes.synced
+            ? `تم تعديل الموعد وتحديثه فوريًا في Google Calendar ✓ / Updated in Google Calendar!`
+            : `تم تعديل الموعد بنجاح ✓`;
+        return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?msg=${encodeURIComponent(msg)}`);
+    });
+
+    app.post('/cal/:token/appointments/:eventId/delete', async (req, res) => {
+        const contact = db.getContactByCalendarToken(req.params.token);
+        if (!contact) return res.status(404).send('رابط غير صالح');
+        const eventId = parseInt(req.params.eventId, 10);
+        const existing = Number.isFinite(eventId) ? db.getById(eventId) : null;
+        const ok = Number.isFinite(eventId) ? db.cancel(eventId, contact.jid) : false;
+        let syncedDel = false;
+        if (ok && existing && existing.google_event_id) {
+            const dRes = await gcal.syncDeleteEvent(contact.jid, existing.google_event_id).catch(() => null);
+            syncedDel = Boolean(dRes && dRes.synced);
+        }
+        const msg = syncedDel
+            ? `تم حذف الموعد وحذفه فوريًا من Google Calendar ✓ / Deleted from Google Calendar!`
+            : `تم حذف الموعد بنجاح ✓`;
+        return res.redirect(`/cal/${encodeURIComponent(contact.calendar_token)}/connect?msg=${encodeURIComponent(msg)}`);
     });
 
     app.get('/cal/:token/google/connect', (req, res) => {

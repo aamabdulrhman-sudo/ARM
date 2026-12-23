@@ -34,6 +34,10 @@ async function processDue() {
     const now = Date.now();
     const due = db.dueReminders(now);
     for (const appt of due) {
+        if (appt.chat_jid === 'google-reviewer-demo@c.us') {
+            db.updateReminder(appt.id, 2, null, 'active');
+            continue;
+        }
         const subStatus = db.checkSubscriptionStatus(appt.chat_jid, now);
         if (!subStatus.subscribed) {
             console.log(`🚫 تخطي تذكير الموعد ${appt.id} — الرقم غير موجود في قائمة المشتركين: ${appt.chat_jid}`);
